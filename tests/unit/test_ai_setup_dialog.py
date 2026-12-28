@@ -5,6 +5,7 @@ import threading
 from unittest.mock import patch
 
 import numpy as np
+from PyQt6.QtCore import QRect
 
 from core.ai import default_ai_project_state
 from ui.ai_resource_download import AIResourceDownloadManager
@@ -250,3 +251,74 @@ def test_closing_setup_dialog_keeps_main_window_download_running(qtbot, tmp_path
         qtbot.waitUntil(
             lambda: not manager.has_active_downloads, timeout=3000
         )
+
+
+def test_setup_dialog_wraps_sections_in_scroll_area_with_pinned_actions(
+    qtbot, tmp_path
+):
+    """配置分组应位于可滚动容器内，而警告与底部操作按钮固定在滚动容器外。"""
+    _write_balanced_base_model(tmp_path)
+    with patch(
+        "ui.dialogs.ai_setup_dialog.get_ai_model_dir",
+        return_value=tmp_path,
+    ), patch(
+        "ui.dialogs.ai_setup_dialog.is_resource_installed",
+        return_value=True,
+    ):
+        dialog = AIProjectSetupDialog(
+            project_dir=tmp_path,
+            ai_state=default_ai_project_state(),
+            existing_sample_count=10,
+        )
+    qtbot.addWidget(dialog)
+
+    assert dialog.scroll_area.widget() is dialog.scroll_content
+    assert dialog.scroll_content.isAncestorOf(dialog.source_group_box)
+    assert dialog.scroll_content.isAncestorOf(dialog.learn_removed_checkbox)
+    assert not dialog.scroll_content.isAncestorOf(dialog.warning_label)
+    assert not dialog.scroll_content.isAncestorOf(dialog.confirm_button)
+    assert not dialog.scroll_content.isAncestorOf(dialog.cancel_button)
+
+
+def test_setup_dialog_clamps_height_when_opened_or_moved_to_short_secondary_screen(
+    qtbot, tmp_path
+):
+    """从高分主屏移到高缩放矮副屏（如 1080p@150% 或 1600p@150%）时，弹窗高度与位置不得越出屏幕可用区。"""
+    _write_balanced_base_model(tmp_path)
+    with patch(
+        "ui.dialogs.ai_setup_dialog.get_ai_model_dir",
+        return_value=tmp_path,
+    ), patch(
+        "ui.dialogs.ai_setup_dialog.is_resource_installed",
+        return_value=True,
+    ):
+        dialog = AIProjectSetupDialog(
+            project_dir=tmp_path,
+            ai_state=default_ai_project_state(),
+            existing_sample_count=0,
+            removed_sample_count=66,
+        )
+    qtbot.addWidget(dialog)
+    dialog.show()
+
+    # 先模拟在空间充裕的大主屏打开：按完整内容高度展开
+    primary_available = QRect(0, 0, 2560, 1440)
+    dialog._fit_to_available_geometry(primary_available, reposition=True)
+    tall_height = dialog.height()
+    assert tall_height > 700
+
+    # 再模拟跨屏拖动到高 DPI 副屏（例如 1080p @ 150% 扣除任务栏后约 1280x672 逻辑像素）
+    secondary_available = QRect(2560, 0, 1280, 672)
+    dialog._fit_to_available_geometry(secondary_available, reposition=False)
+
+    assert dialog.height() < tall_height
+    assert dialog.frameGeometry().height() <= secondary_available.height()
+    assert dialog.y() >= secondary_available.top()
+    assert (
+        dialog.y() + dialog.height() <= secondary_available.bottom() + 1
+    )
+    assert dialog.confirm_button.isVisible()
+    assert (
+        dialog.confirm_button.geometry().bottom() <= dialog.rect().bottom()
+    )
+

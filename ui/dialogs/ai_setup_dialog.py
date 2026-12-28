@@ -3,19 +3,24 @@
 from pathlib import Path
 from typing import Dict, Optional
 
+from PyQt6.QtCore import QRect, QTimer, Qt
 from PyQt6.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QProgressBar,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QVBoxLayout,
+    QWidget,
 )
 
 from core.ai import (
@@ -73,18 +78,74 @@ class AIProjectSetupDialog(QDialog):
 
         self.setWindowTitle("初始化项目 AI")
         self.setModal(True)
-        self.setMinimumWidth(600)
+        self.setMinimumSize(600, 420)
+        self._initial_geometry_applied = False
+        self._screen_signal_connected = False
 
         layout = QVBoxLayout(self)
         configure_dialog(self, layout)
+        self._apply_scroll_area_style()
         self._build_intro(layout)
-        self._build_model_options(layout)
-        self._build_resource_downloads(layout)
-        self._build_reinitialize_option(layout)
-        self._build_source_options(layout)
-        self._build_learning_options(layout)
+
+        self.scroll_area = QScrollArea(self)
+        self.scroll_area.setObjectName("aiSetupScrollArea")
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.scroll_content = QWidget()
+        self.scroll_content.setObjectName("aiSetupScrollContent")
+        content_layout = QVBoxLayout(self.scroll_content)
+        content_layout.setContentsMargins(0, 0, 6, 0)
+        content_layout.setSpacing(default_theme.sizes.DIALOG_SPACING_PX)
+
+        self._build_model_options(content_layout)
+        self._build_resource_downloads(content_layout)
+        self._build_reinitialize_option(content_layout)
+        self._build_source_options(content_layout)
+        self._build_learning_options(content_layout)
+        content_layout.addStretch()
+
+        self.scroll_area.setWidget(self.scroll_content)
+        layout.addWidget(self.scroll_area, 1)
+
         self._build_actions(layout)
         self._refresh_selection_details()
+
+    def _apply_scroll_area_style(self) -> None:
+        """保持滚动容器背景与弹窗一致，并应用统一细滚动条样式。"""
+        c = default_theme.colors
+        extra_style = f"""
+            QScrollArea#aiSetupScrollArea {{
+                background-color: transparent;
+                border: none;
+            }}
+            QWidget#aiSetupScrollContent {{
+                background-color: transparent;
+            }}
+            QScrollBar:vertical {{
+                background-color: {c.BACKGROUND_SECONDARY};
+                width: 10px;
+                border-radius: 5px;
+                margin: 0px;
+            }}
+            QScrollBar::handle:vertical {{
+                background-color: {c.BORDER_MEDIUM};
+                border-radius: 5px;
+                min-height: 24px;
+            }}
+            QScrollBar::handle:vertical:hover {{
+                background-color: {c.TEXT_SECONDARY};
+            }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+                height: 0px;
+            }}
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+                background: none;
+            }}
+        """
+        self.setStyleSheet(f"{self.styleSheet()}\n{extra_style}")
 
     def _build_intro(self, layout: QVBoxLayout) -> None:
         title = QLabel("为当前目录配置 AI 辅助分类")
@@ -755,12 +816,191 @@ class AIProjectSetupDialog(QDialog):
         self._detach_download_manager()
         super().accept()
 
+    def _resolve_target_screen(self, screen=None):
+        """解析弹窗当前所在或即将显示的目标屏幕。"""
+        if screen is not None:
+            return screen
+        handle = self.windowHandle()
+        if handle is not None and handle.screen() is not None:
+            return handle.screen()
+        parent = self.parentWidget()
+        if parent is not None:
+            parent_win = parent.window()
+            if parent_win is not None and parent_win.screen() is not None:
+                return parent_win.screen()
+        if self.screen() is not None:
+            return self.screen()
+        return QApplication.primaryScreen()
+
+    def _preferred_client_height(self, client_width: int) -> int:
+        """计算在给定宽度下无需滚动即可完整展示全部表单项的理想高度。"""
+        outer_layout = self.layout()
+        content_layout = self.scroll_content.layout()
+        if outer_layout is None or content_layout is None:
+            return self.sizeHint().height()
+
+        margins = outer_layout.contentsMargins()
+        inner_width = max(
+            360, client_width - margins.left() - margins.right() - 16
+        )
+        content_layout.invalidate()
+        content_layout.activate()
+        if content_layout.hasHeightForWidth():
+            content_height = content_layout.totalHeightForWidth(inner_width)
+        else:
+            content_height = self.scroll_content.sizeHint().height()
+        content_height = max(
+            content_height, self.scroll_content.minimumSizeHint().height()
+        )
+
+        outer_layout.activate()
+        non_scroll_height = max(
+            0,
+            outer_layout.sizeHint().height()
+            - self.scroll_area.sizeHint().height(),
+        )
+        return non_scroll_height + content_height + 8
+
+    def _fit_to_available_geometry(
+        self, available: QRect, *, reposition: bool = False
+    ) -> None:
+        """根据目标屏幕可用区域裁剪弹窗尺寸与位置，防止高缩放副屏越界截断。"""
+        if (
+            not available.isValid()
+            or available.width() <= 0
+            or available.height() <= 0
+        ):
+            return
+
+        raw_frame_h = self.frameGeometry().height() - self.height()
+        frame_overhead_h = raw_frame_h if 0 < raw_frame_h <= 120 else 38
+        raw_frame_w = self.frameGeometry().width() - self.width()
+        frame_overhead_w = raw_frame_w if 0 < raw_frame_w <= 60 else 16
+
+        usable_outer_h = min(
+            int(available.height() * 0.92), max(240, available.height() - 24)
+        )
+        max_client_h = max(240, usable_outer_h - frame_overhead_h)
+
+        usable_outer_w = min(
+            int(available.width() * 0.94), max(360, available.width() - 24)
+        )
+        max_client_w = max(360, usable_outer_w - frame_overhead_w)
+
+        self.setMinimumWidth(min(600, max_client_w))
+        self.setMinimumHeight(min(420, max_client_h))
+
+        if reposition:
+            preferred_w = max(640, self.sizeHint().width())
+            target_w = min(preferred_w, max_client_w)
+            preferred_h = self._preferred_client_height(target_w)
+            target_h = max(
+                self.minimumHeight(), min(preferred_h, max_client_h)
+            )
+            self.resize(target_w, target_h)
+        else:
+            target_w = min(self.width(), max_client_w)
+            target_h = min(self.height(), max_client_h)
+            if target_w != self.width() or target_h != self.height():
+                self.resize(target_w, target_h)
+
+        outer_w = self.width() + frame_overhead_w
+        outer_h = self.height() + frame_overhead_h
+        max_x = max(available.x(), available.x() + available.width() - outer_w)
+        max_y = max(available.y(), available.y() + available.height() - outer_h)
+
+        if reposition:
+            parent = self.parentWidget()
+            if parent is not None and parent.window().isVisible():
+                parent_geo = parent.window().frameGeometry()
+                if available.intersects(parent_geo):
+                    target_x = (
+                        parent_geo.x() + (parent_geo.width() - outer_w) // 2
+                    )
+                    target_y = (
+                        parent_geo.y() + (parent_geo.height() - outer_h) // 2
+                    )
+                else:
+                    target_x = (
+                        available.x() + (available.width() - outer_w) // 2
+                    )
+                    target_y = (
+                        available.y() + (available.height() - outer_h) // 2
+                    )
+            else:
+                target_x = available.x() + (available.width() - outer_w) // 2
+                target_y = available.y() + (available.height() - outer_h) // 2
+
+            clamped_x = max(available.x(), min(target_x, max_x))
+            clamped_y = max(available.y(), min(target_y, max_y))
+            self.move(clamped_x, clamped_y)
+        elif QApplication.mouseButtons() == Qt.MouseButton.NoButton:
+            clamped_x = max(available.x(), min(self.x(), max_x))
+            clamped_y = max(available.y(), min(self.y(), max_y))
+            if clamped_x != self.x() or clamped_y != self.y():
+                self.move(clamped_x, clamped_y)
+        else:
+            # 正在拖动标题栏跨屏时仅先收缩高度，松开鼠标后再校准上下边界避免抢夺拖拽焦点
+            QTimer.singleShot(120, self._clamp_position_when_drag_released)
+
+    def _clamp_position_when_drag_released(self) -> None:
+        """跨屏拖拽松开鼠标后确保窗口顶底均在目标屏幕可见区域内。"""
+        if not self.isVisible():
+            return
+        if QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+            QTimer.singleShot(120, self._clamp_position_when_drag_released)
+            return
+        self._fit_to_screen(reposition=False)
+
+    def _fit_to_screen(self, screen=None, *, reposition: bool = False) -> None:
+        """适配指定屏幕或当前所在屏幕的可用几何区域。"""
+        target_screen = self._resolve_target_screen(screen)
+        if target_screen is None:
+            return
+        self._fit_to_available_geometry(
+            target_screen.availableGeometry(), reposition=reposition
+        )
+
+    def _connect_screen_changed(self) -> None:
+        if self._screen_signal_connected:
+            return
+        handle = self.windowHandle()
+        if handle is not None:
+            handle.screenChanged.connect(self._on_screen_changed)
+            self._screen_signal_connected = True
+
+    def _disconnect_screen_changed(self) -> None:
+        if not self._screen_signal_connected:
+            return
+        self._screen_signal_connected = False
+        handle = self.windowHandle()
+        if handle is not None:
+            try:
+                handle.screenChanged.disconnect(self._on_screen_changed)
+            except (TypeError, RuntimeError):
+                pass
+
+    def _on_screen_changed(self, screen) -> None:
+        """窗口跨屏移动（如从高分主屏拖到高缩放副屏）时自动适配新屏幕高度。"""
+        self._fit_to_screen(screen, reposition=False)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._connect_screen_changed()
+        if not self._initial_geometry_applied:
+            self._initial_geometry_applied = True
+            self._fit_to_screen(reposition=True)
+        else:
+            self._fit_to_screen(reposition=False)
+
     def reject(self) -> None:
         self._pending_accept = False
         self._detach_download_manager()
+        self._disconnect_screen_changed()
         super().reject()
 
     def closeEvent(self, event) -> None:
         self._pending_accept = False
         self._detach_download_manager()
+        self._disconnect_screen_changed()
         super().closeEvent(event)
