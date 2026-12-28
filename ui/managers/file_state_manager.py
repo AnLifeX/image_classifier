@@ -13,6 +13,8 @@ from typing import Dict, List, Any, Set
 class FileStateManager:
     """文件状态管理器"""
 
+    SUPPORTED_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.bmp', '.gif', '.tiff')
+
     def __init__(self, current_dir: Path, categories: List[str],
                  classified_images: Dict[str, Any], removed_images: Set[str]):
         """
@@ -102,7 +104,7 @@ class FileStateManager:
             if category_dir.exists():
                 for file_path in category_dir.iterdir():
                     if (file_path.is_file() and
-                        file_path.suffix.lower() in ['.jpg', '.jpeg', '.png', '.bmp', '.gif', '.tiff']):
+                        file_path.suffix.lower() in self.SUPPORTED_EXTENSIONS):
 
                         # 查找对应的原图片路径
                         original_path = str(self.current_dir / file_path.name)
@@ -118,28 +120,68 @@ class FileStateManager:
     def sync_removed_files(self, sync_results: Dict[str, Any]) -> None:
         """更新已移除图片状态"""
         parent_dir = self.current_dir.parent
+        remove_dir = parent_dir / 'remove'
         removed_files = []
 
         for img_path in list(self.removed_images):
             img_file = Path(img_path)
-            remove_dir = parent_dir / 'remove'
+
+            # 与分类记录冲突时保留分类记录，清理移出状态
+            if img_path in self.classified_images:
+                removed_files.append(img_path)
+                category = self.classified_images[img_path]
+                target_desc = ",".join(category) if isinstance(category, list) else str(category)
+                sync_results['moved_files'].append({
+                    'file': img_file.name,
+                    'from': 'remove',
+                    'to': target_desc
+                })
+                continue
+
             expected_file = remove_dir / img_file.name
 
             # 检查文件是否还在remove目录中
             if not expected_file.exists():
+                removed_files.append(img_path)
                 # 检查文件是否回到了原目录
                 original_file = self.current_dir / img_file.name
                 if original_file.exists():
-                    removed_files.append(img_path)
                     sync_results['moved_files'].append({
                         'file': img_file.name,
                         'from': 'remove',
                         'to': '原目录'
                     })
+                else:
+                    sync_results['removed_files'].append({
+                        'file': img_file.name,
+                        'category': 'remove'
+                    })
 
-        # 移除无效的删除记录
+        # 移除无效或冲突的删除记录
         for img_path in removed_files:
             self.removed_images.discard(img_path)
+
+    def detect_new_removals(self, sync_results: Dict[str, Any]) -> None:
+        """检查 remove 目录中是否有新移出的图片"""
+        remove_dir = self.current_dir.parent / 'remove'
+        if not remove_dir.exists() or not remove_dir.is_dir():
+            return
+
+        for file_path in remove_dir.iterdir():
+            if (file_path.is_file() and
+                file_path.suffix.lower() in self.SUPPORTED_EXTENSIONS):
+
+                original_path = str(self.current_dir / file_path.name)
+
+                # 与分类记录冲突时保留分类，不要覆盖用户的标注
+                if original_path in self.classified_images:
+                    continue
+
+                if original_path not in self.removed_images:
+                    self.removed_images.add(original_path)
+                    sync_results['new_removals'].append({
+                        'file': file_path.name
+                    })
 
     def generate_sync_results(self, sync_results: Dict[str, Any]) -> None:
         """生成最终同步结果"""
@@ -147,6 +189,7 @@ class FileStateManager:
             len(sync_results['removed_files']) > 0 or
             len(sync_results['moved_files']) > 0 or
             len(sync_results['new_classifications']) > 0 or
+            len(sync_results.get('new_removals', [])) > 0 or
             len(sync_results['invalid_classifications']) > 0
         )
 
@@ -157,6 +200,7 @@ class FileStateManager:
             'removed_files': [],
             'moved_files': [],
             'new_classifications': [],
+            'new_removals': [],
             'invalid_classifications': []
         }
 
@@ -169,6 +213,9 @@ class FileStateManager:
 
             # 更新已移除图片状态
             self.sync_removed_files(sync_results)
+
+            # 检查 remove 目录中是否有新移出图片
+            self.detect_new_removals(sync_results)
 
             # 生成最终同步结果
             self.generate_sync_results(sync_results)

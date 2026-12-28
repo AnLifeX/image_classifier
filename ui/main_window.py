@@ -4,6 +4,7 @@
 包含应用程序的主窗口类ImageClassifier。
 """
 
+import copy
 import logging
 import time
 import psutil
@@ -427,6 +428,10 @@ class ImageClassifier(QMainWindow):
 
         # 文件状态管理器（延迟初始化）
         self.file_state_manager = None
+        self._active_sync_token = 0
+        self._state_loaded_for_session = True
+        self._categories_loaded_for_session = False
+        self._startup_sync_started_for_session = False
 
         # 修复问题4：后台更新检查线程
         self.update_checker_thread = None
@@ -1735,6 +1740,7 @@ class ImageClassifier(QMainWindow):
         try:
             # 先快速加载类别（不启动同步操作）
             self._load_categories_only()
+            self._categories_loaded_for_session = True
             
             # 显示当前图片
             self.show_current_image()
@@ -1765,12 +1771,30 @@ class ImageClassifier(QMainWindow):
         except Exception as e:
             self.logger.error(f"刷新类别失败: {e}")
     
+    def _has_syncable_targets(self) -> bool:
+        """检查当前目录是否需要执行分类/移出文件状态同步"""
+        if not self.current_dir:
+            return False
+        if self.categories or self.classified_images or self.removed_images:
+            return True
+        remove_dir = self.current_dir.parent / 'remove'
+        return remove_dir.exists() and remove_dir.is_dir()
+
     def _delayed_start_sync(self):
         """延迟启动同步操作，确保不阻塞UI"""
         try:
-            if self.categories and hasattr(self, 'file_manager'):
+            if not getattr(self, '_state_loaded_for_session', True):
+                self.logger.debug("状态文件尚未加载完成，延后启动后台同步")
+                return
+            if getattr(self, '_startup_sync_started_for_session', False):
+                return
+
+            if self._has_syncable_targets() and getattr(self, 'file_manager', None) is not None:
+                self._startup_sync_started_for_session = True
+                self._active_sync_token = getattr(self, '_active_sync_token', 0) + 1
                 self.logger.info("🔄 开始后台同步操作...")
-                self.statusBar.showMessage("🔄 后台同步分类状态中...")
+                if getattr(self, 'statusBar', None) is not None:
+                    self.statusBar.showMessage("🔄 后台同步分类状态中...")
                 
                 # 连接同步完成信号（使用UniqueConnection防止重复连接）
                 if hasattr(self.file_manager, 'file_sync'):
@@ -1790,22 +1814,100 @@ class ImageClassifier(QMainWindow):
                         self.categories, 
                         self.classified_images, 
                         self.removed_images, 
-                        quick_mode=True
+                        quick_mode=True,
+                        sync_token=self._active_sync_token,
                     )
                 except Exception as sync_error:
+                    self._startup_sync_started_for_session = False
                     self.logger.error(f"启动同步失败: {sync_error}")
                     self._update_status_with_current_image()
             else:
-                self.logger.debug("无类别或文件管理器，跳过文件同步")
+                self.logger.debug("无同步目标或文件管理器未初始化，跳过文件同步")
                 self._update_status_with_current_image()
         except Exception as e:
             self.logger.error(f"延迟同步启动失败: {e}")
-            self.statusBar.showMessage("❌ 同步启动失败，请查看日志")
+            if getattr(self, 'statusBar', None) is not None:
+                self.statusBar.showMessage("❌ 同步启动失败，请查看日志")
     
+    def _merge_background_sync_result(self, result: dict) -> bool:
+        """按逐键 CAS 方式将后台同步差异合并到当前状态，避免覆盖用户期间的新操作"""
+        if not result or result.get('error'):
+            return False
+        if not self.current_dir:
+            return False
+
+        target_dir = result.get('target_dir')
+        if target_dir and Path(target_dir) != self.current_dir:
+            self.logger.debug(f"丢弃其他目录的后台同步结果: {target_dir}")
+            return False
+
+        expected_token = getattr(self, '_active_sync_token', None)
+        result_token = result.get('sync_token')
+        if expected_token and result_token is not None and result_token != expected_token:
+            self.logger.debug(
+                f"丢弃过期会话的后台同步结果: token={result_token}, active={expected_token}"
+            )
+            return False
+
+        if not result.get('changes_detected', True):
+            return False
+
+        base_classified = result.get('base_classified_images')
+        base_removed = result.get('base_removed_images')
+        synced_classified = result.get('classified_images', {})
+        synced_removed = result.get('removed_images', set())
+
+        if base_classified is None or base_removed is None:
+            return False
+
+        candidate_keys = set()
+        for key in set(base_classified.keys()) | set(synced_classified.keys()):
+            if base_classified.get(key) != synced_classified.get(key):
+                candidate_keys.add(key)
+        candidate_keys |= (set(base_removed) ^ set(synced_removed))
+
+        applied_change = False
+        for img_path in candidate_keys:
+            # CAS 校验：若后台运行期间用户已触碰过该图片，以用户最新操作为准
+            if (
+                self.classified_images.get(img_path) != base_classified.get(img_path)
+                or (img_path in self.removed_images) != (img_path in base_removed)
+            ):
+                continue
+
+            if img_path in synced_classified:
+                new_category = copy.deepcopy(synced_classified[img_path])
+                if self.classified_images.get(img_path) != new_category:
+                    self.classified_images[img_path] = new_category
+                    applied_change = True
+                if img_path in self.removed_images:
+                    self.removed_images.discard(img_path)
+                    applied_change = True
+            else:
+                if img_path in self.classified_images:
+                    del self.classified_images[img_path]
+                    applied_change = True
+                if img_path in synced_removed:
+                    if img_path not in self.removed_images:
+                        self.removed_images.add(img_path)
+                        applied_change = True
+                elif img_path in self.removed_images:
+                    self.removed_images.discard(img_path)
+                    applied_change = True
+
+        return applied_change
+
     def _on_sync_completed(self, result):
-        """同步完成回调"""
+        """同步完成回调：安全增量合并后台同步结果并刷新界面与持久化状态"""
         try:
             self.logger.info("后台同步操作完成")
+            if self._merge_background_sync_result(result):
+                self._supplement_moved_files_to_list()
+                if self.categories:
+                    self.init_category_counts()
+                self._pending_reapply_filter = True
+                self.schedule_ui_update('image_list', 'statistics', 'category_buttons')
+                self.save_state()
             self._update_status_with_current_image()
         except Exception as e:
             self.logger.error(f"处理同步完成回调失败: {e}")
@@ -1833,6 +1935,12 @@ class ImageClassifier(QMainWindow):
     
     def load_images(self):
         """开始智能加载目录下的图片（委托给ImageNavigationManager）"""
+        # 切换/重载目录会话：使旧后台同步令牌失效，重置状态加载标记
+        self._active_sync_token = getattr(self, '_active_sync_token', 0) + 1
+        self._state_loaded_for_session = False
+        self._categories_loaded_for_session = False
+        self._startup_sync_started_for_session = False
+
         # 设置加载状态，确保信号处理正常工作
         self.loading_in_progress = True
         self.background_loading = False  # 初始为False，on_initial_batch_ready中设为True
@@ -1951,7 +2059,7 @@ class ImageClassifier(QMainWindow):
 
     def _supplement_moved_files_to_list(self):
         """移动模式下，补充已分类和已移除的图片到列表"""
-        if not self.image_files:
+        if not self.current_dir:
             return
 
         # 复制模式下不需要补充，因为文件本来就在原目录
@@ -2005,9 +2113,12 @@ class ImageClassifier(QMainWindow):
                     # 如果找不到原图片，保持索引不变或重置为0
                     if self.current_index >= len(self.image_files):
                         self.current_index = 0
+            elif self.current_index < 0 and self.image_files:
+                self.current_index = 0
 
             # 更新图片加载器的文件列表引用
-            self.image_loader.set_image_files_reference(self.image_files)
+            if getattr(self, 'image_loader', None) is not None:
+                self.image_loader.set_image_files_reference(self.image_files)
 
             self.logger.info(f"[移动模式补充] 添加了 {len(added_files)} 个已移动的图片到列表，总计 {self.total_images} 个文件（已重新排序）")
 
@@ -2072,8 +2183,8 @@ class ImageClassifier(QMainWindow):
         # 补充后再次更新图片加载器的文件列表引用
         self.image_loader.set_image_files_reference(self.image_files)
 
-        # 延迟启动同步操作
-        if hasattr(self, 'categories') and self.categories:
+        # 延迟启动同步操作（包含仅存在 remove 目录或历史记录的情况）
+        if self._has_syncable_targets():
             QTimer.singleShot(2000, lambda: self._delayed_start_sync())
 
         self.update_category_counts()
@@ -2624,6 +2735,14 @@ class ImageClassifier(QMainWindow):
         except Exception as e:
             self.logger.error(f"加载状态失败: {e}")
             self.saved_last_index = -1
+        finally:
+            if self.current_dir:
+                self._state_loaded_for_session = True
+                if (
+                    getattr(self, '_categories_loaded_for_session', False)
+                    and not getattr(self, '_startup_sync_started_for_session', False)
+                ):
+                    QTimer.singleShot(200, self._delayed_start_sync)
     
     def _update_category_mode_button_state(self):
         """更新分类模式按钮状态 - 统一方法"""
@@ -3789,6 +3908,9 @@ class ImageClassifier(QMainWindow):
             # 同步文件状态
             sync_results = self._sync_file_states()
 
+            # 移动模式下，将新识别到的已分类/已移出图片补充进当前图片列表
+            self._supplement_moved_files_to_list()
+
             # 强制重新计算类别计数
             self.init_category_counts()
 
@@ -3830,18 +3952,24 @@ class ImageClassifier(QMainWindow):
             self.shortcut_manager.periodic_shortcut_check()
     
     def _ensure_file_state_manager(self):
-        """确保FileStateManager实例是最新的"""
-        if (self.current_dir is None or
-            self.file_state_manager is None or
-            self.file_state_manager.current_dir != self.current_dir):
+        """确保FileStateManager实例及其状态容器引用是最新的"""
+        if self.current_dir is None:
+            self.file_state_manager = None
+            return
 
-            if self.current_dir is not None:
-                self.file_state_manager = FileStateManager(
-                    current_dir=self.current_dir,
-                    categories=list(self.categories),
-                    classified_images=self.classified_images,
-                    removed_images=self.removed_images
-                )
+        categories = list(self.categories)
+        if (self.file_state_manager is None or
+            self.file_state_manager.current_dir != self.current_dir):
+            self.file_state_manager = FileStateManager(
+                current_dir=self.current_dir,
+                categories=categories,
+                classified_images=self.classified_images,
+                removed_images=self.removed_images
+            )
+        else:
+            self.file_state_manager.categories = categories
+            self.file_state_manager.classified_images = self.classified_images
+            self.file_state_manager.removed_images = self.removed_images
 
     def _sync_file_states(self):
         """同步文件状态与实际目录"""
@@ -3855,6 +3983,7 @@ class ImageClassifier(QMainWindow):
                 'removed_files': [],
                 'moved_files': [],
                 'new_classifications': [],
+                'new_removals': [],
                 'invalid_classifications': []
             }
 
@@ -3875,6 +4004,7 @@ class ImageClassifier(QMainWindow):
                 'removed_files': [],
                 'moved_files': [],
                 'new_classifications': [],
+                'new_removals': [],
                 'invalid_classifications': []
             }
     
@@ -3894,6 +4024,10 @@ class ImageClassifier(QMainWindow):
             if sync_results['new_classifications']:
                 count = len(sync_results['new_classifications'])
                 messages.append(f"✅ 发现 {count} 个新的分类文件")
+
+            if sync_results.get('new_removals'):
+                count = len(sync_results['new_removals'])
+                messages.append(f"🚫 发现 {count} 个新的移出文件")
             
             if sync_results['invalid_classifications']:
                 count = len(sync_results['invalid_classifications'])
@@ -6125,6 +6259,11 @@ class ImageClassifier(QMainWindow):
                 self._state_save_max_timer.stop()
 
             # 停止后台线程
+            if hasattr(self, 'file_manager') and self.file_manager:
+                try:
+                    self.file_manager.stop_sync()
+                except Exception as e:
+                    self.logger.warning(f"停止文件同步线程失败: {e}")
             if hasattr(self, 'file_scanner') and self.file_scanner:
                 try:
                     if hasattr(self.file_scanner, 'cancel_scan'):
