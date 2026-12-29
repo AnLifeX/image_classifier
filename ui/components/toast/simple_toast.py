@@ -5,7 +5,7 @@
 
 import logging
 from PyQt6.QtWidgets import QLabel
-from PyQt6.QtCore import QTimer
+from PyQt6.QtCore import QEvent, QTimer
 from PyQt6.QtGui import QFont
 from enum import Enum
 from utils.app_config import get_app_config
@@ -40,6 +40,38 @@ class ToastPosition(Enum):
     BOTTOM_LEFT = "bottom_left"
     BOTTOM_CENTER = "bottom_center"
     BOTTOM_RIGHT = "bottom_right"
+
+
+class _ToastLabel(QLabel):
+    """监听父组件缩放与显示事件，自动保持对齐位置的 Toast 标签。"""
+
+    def __init__(self, text: str, parent, position: ToastPosition):
+        super().__init__(text, parent)
+        self._toast_position = position
+        if parent is not None:
+            parent.installEventFilter(self)
+
+    def reposition(self) -> None:
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        x, y = Toast._calculate_position(parent, self, self._toast_position)
+        self.move(x, y)
+
+    def detach_parent_filter(self) -> None:
+        parent = self.parentWidget()
+        if parent is not None:
+            parent.removeEventFilter(self)
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is self.parentWidget() and event.type() in (
+            QEvent.Type.Resize,
+            QEvent.Type.Show,
+        ):
+            self.reposition()
+            if self.isVisible():
+                self.raise_()
+        return super().eventFilter(watched, event)
 
 
 class Toast:
@@ -124,8 +156,10 @@ class Toast:
             # 获取样式
             style = Toast._get_style(toast_type)
 
-            # 如果已有Toast，先隐藏
+            # 如果已有Toast，先隐藏并解绑事件监听
             if hasattr(parent, '_toast') and parent._toast:
+                if hasattr(parent._toast, 'detach_parent_filter'):
+                    parent._toast.detach_parent_filter()
                 parent._toast.hide()
                 parent._toast.deleteLater()
 
@@ -135,8 +169,8 @@ class Toast:
             else:
                 full_message = message
 
-            # 创建Toast标签（直接作为parent的子组件）
-            parent._toast = QLabel(full_message, parent)
+            # 创建Toast标签（直接作为parent的子组件，并在parent缩放时自动重定位）
+            parent._toast = _ToastLabel(full_message, parent, position)
 
             # 为FLOATING类型使用特殊样式，匹配原悬浮消息
             if toast_type == ToastType.FLOATING:
@@ -177,8 +211,7 @@ class Toast:
 
             # 调整大小并根据位置定位
             parent._toast.adjustSize()
-            x, y = Toast._calculate_position(parent, parent._toast, position)
-            parent._toast.move(x, y)
+            parent._toast.reposition()
 
             # 显示Toast
             parent._toast.show()
@@ -242,6 +275,8 @@ class Toast:
         """隐藏Toast"""
         try:
             if hasattr(parent, '_toast') and parent._toast:
+                if hasattr(parent._toast, 'detach_parent_filter'):
+                    parent._toast.detach_parent_filter()
                 parent._toast.hide()
                 parent._toast.deleteLater()
                 parent._toast = None

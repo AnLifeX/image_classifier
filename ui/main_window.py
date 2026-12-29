@@ -1182,7 +1182,7 @@ class ImageClassifier(QMainWindow):
 
         # 添加到工具栏
         toolbar.addWidget(self.mode_button)
-        self.set_mode(self.is_copy_mode)
+        self._set_mode_direct(self.is_copy_mode)
     
     def create_status_bar(self):
         """创建状态栏"""
