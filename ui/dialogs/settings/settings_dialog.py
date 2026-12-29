@@ -142,7 +142,6 @@ class SettingsDialog(QDialog):
         theme_title_layout = QHBoxLayout()
         theme_title_layout.setSpacing(6)
         self._add_icon_title(theme_title_layout, "contrast", "主题模式")
-        self._add_info_button(theme_title_layout, "选择浅色、深色或跟随系统主题。")
         theme_title_layout.addStretch()
         theme_layout.addLayout(theme_title_layout)
 
@@ -223,7 +222,6 @@ class SettingsDialog(QDialog):
         status_title_layout = QHBoxLayout()
         status_title_layout.setSpacing(6)
         self._add_icon_title(status_title_layout, "book", "教程状态")
-        self._add_info_button(status_title_layout, "查看教程状态，或重新启动交互式教程。")
         status_title_layout.addStretch()
         status_layout.addLayout(status_title_layout)
 
@@ -333,7 +331,6 @@ class SettingsDialog(QDialog):
         # 添加各个设置组
         content_layout.addWidget(self.create_log_toast_section())
         content_layout.addWidget(self.create_advanced_update_section())
-        content_layout.addWidget(self.create_directory_section())
         content_layout.addWidget(self.create_smb_section())
         content_layout.addStretch()
 
@@ -365,11 +362,11 @@ class SettingsDialog(QDialog):
         log_header_layout.setSpacing(10)
 
         self._add_icon_title(log_header_layout, "file_text", "日志保存级别")
-        self._add_info_button(log_header_layout, "控制写入日志文件的最低消息级别。")
 
         log_header_layout.addStretch()
 
         self.log_level_combo = QComboBox()
+        self.log_level_combo.setToolTip("控制写入日志文件的最低消息级别")
         self.log_level_combo.addItem("DEBUG - 调试信息", "DEBUG")
         self.log_level_combo.addItem("INFO - 一般信息", "INFO")
         self.log_level_combo.addItem("WARNING - 警告信息", "WARNING")
@@ -403,11 +400,11 @@ class SettingsDialog(QDialog):
         toast_header_layout.setSpacing(10)
 
         self._add_icon_title(toast_header_layout, "bell", "Toast 提示级别")
-        self._add_info_button(toast_header_layout, "控制界面右上角显示的最低提示级别。")
 
         toast_header_layout.addStretch()
 
         self.toast_level_combo = QComboBox()
+        self.toast_level_combo.setToolTip("控制界面提示条显示的最低级别")
         self.toast_level_combo.addItem("DEBUG - 所有提示", "DEBUG")
         self.toast_level_combo.addItem("INFO - 一般及以上", "INFO")
         self.toast_level_combo.addItem("WARNING - 警告及错误", "WARNING")
@@ -462,68 +459,6 @@ class SettingsDialog(QDialog):
         save_button.clicked.connect(self.save_update_proxy)
         input_row.addWidget(save_button)
         layout.addLayout(input_row)
-        return group
-
-    def create_directory_section(self) -> QGroupBox:
-        """创建工作目录设置区域"""
-        group = QGroupBox("工作目录")
-        layout = QVBoxLayout(group)
-        layout.setContentsMargins(15, 15, 15, 15)
-        layout.setSpacing(20)
-
-        # 工作目录历史
-        dir_group = QWidget()
-        dir_layout = QVBoxLayout(dir_group)
-        dir_layout.setSpacing(10)
-
-        # 标题和按钮（横向布局）
-        dir_header = QWidget()
-        dir_header_layout = QHBoxLayout(dir_header)
-        dir_header_layout.setContentsMargins(0, 0, 0, 0)
-        dir_header_layout.setSpacing(10)
-
-        self._add_icon_title(dir_header_layout, "folder", "最后打开的目录")
-        self._add_info_button(dir_header_layout, "记录最近打开的工作目录，可随时清除记录。")
-
-        dir_header_layout.addStretch()
-
-        clear_dir_btn = QPushButton("清除历史记录")
-        clear_dir_btn.clicked.connect(self.clear_directory_history)
-        clear_dir_btn.setMinimumHeight(28)
-        clear_dir_btn.setToolTip("清除最后打开的工作目录路径")
-        dir_header_layout.addWidget(clear_dir_btn)
-
-        dir_layout.addWidget(dir_header)
-
-        # 路径显示
-        last_dir = self.app_config.last_opened_directory
-        is_network = self.app_config.last_opened_drive_is_network
-
-        # 构建带网络路径标记的显示文本
-        if last_dir:
-            path_type_text = "网络路径" if is_network else "本地路径"
-            drive = Path(last_dir).drive if last_dir else ""
-            display_text = f"{last_dir}\n({drive} - {path_type_text})"
-        else:
-            display_text = "（无）"
-
-        self.last_dir_label = QLabel(display_text)
-        self.last_dir_label.setObjectName("lastDirLabel")
-        self.last_dir_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        c = default_theme.colors
-        self.last_dir_label.setStyleSheet(f"""
-            color: {c.TEXT_PRIMARY};
-            padding: 10px;
-            background-color: {c.BACKGROUND_SECONDARY};
-            border-radius: 4px;
-            font-size: 12px;
-            font-family: monospace;
-        """)
-        self.last_dir_label.setWordWrap(True)
-        dir_layout.addWidget(self.last_dir_label)
-
-        layout.addWidget(dir_group)
-        layout.addStretch()
         return group
 
     def create_smb_section(self) -> QGroupBox:
@@ -629,7 +564,6 @@ class SettingsDialog(QDialog):
         warmup_count_label = QLabel("预热图片数量：")
         warmup_count_label.setStyleSheet("font-size: 13px;")
         warmup_count_layout.addWidget(warmup_count_label)
-        self._add_info_button(warmup_count_layout, "设置打开网络目录时预先缓存的图片数量。")
 
         # 自定义SpinBox布局：输入框 + 上下按钮 + 单位
         spinbox_container = QWidget()
@@ -639,6 +573,7 @@ class SettingsDialog(QDialog):
 
         # SpinBox（使用统一样式）
         self.warmup_count_spinbox = QSpinBox()
+        self.warmup_count_spinbox.setToolTip("打开网络目录时预先缓存的图片数量（10~500 张）")
         self.warmup_count_spinbox.setRange(10, 500)
         self.warmup_count_spinbox.setSingleStep(10)
         self.warmup_count_spinbox.setValue(self.app_config.cache_warmup_count)
@@ -685,47 +620,39 @@ class SettingsDialog(QDialog):
         loop_title_layout = QHBoxLayout()
         loop_title_layout.setSpacing(6)
         self._add_icon_title(loop_title_layout, "repeat", "循环翻页")
-        self._add_info_button(loop_title_layout, "到达列表首尾时继续翻页会跳转到另一端。")
         loop_title_layout.addStretch()
         loop_layout.addLayout(loop_title_layout)
 
-        # 本地路径循环开关
-        local_loop_widget = QWidget()
-        local_loop_layout = QHBoxLayout(local_loop_widget)
-        local_loop_layout.setContentsMargins(0, 0, 0, 0)
-        local_loop_layout.setSpacing(10)
+        # 本地与网络路径循环开关（同一行并排布局）
+        loop_controls_widget = QWidget()
+        loop_controls_layout = QHBoxLayout(loop_controls_widget)
+        loop_controls_layout.setContentsMargins(0, 0, 0, 0)
+        loop_controls_layout.setSpacing(10)
 
         local_loop_label = QLabel("本地路径循环：")
         local_loop_label.setStyleSheet("font-size: 13px;")
-        local_loop_layout.addWidget(local_loop_label)
-        self._add_info_button(local_loop_layout, "控制本地目录是否循环翻页。")
+        loop_controls_layout.addWidget(local_loop_label)
 
         self.local_loop_switch = Switch()
+        self.local_loop_switch.setToolTip("到达首尾时继续翻页跳转到另一端")
         self.local_loop_switch.setChecked(self.app_config.local_loop_enabled)
         self.local_loop_switch.toggled.connect(self.on_local_loop_changed)
-        local_loop_layout.addWidget(self.local_loop_switch)
+        loop_controls_layout.addWidget(self.local_loop_switch)
 
-        local_loop_layout.addStretch()
-        loop_layout.addWidget(local_loop_widget)
-
-        # 网络路径循环开关
-        network_loop_widget = QWidget()
-        network_loop_layout = QHBoxLayout(network_loop_widget)
-        network_loop_layout.setContentsMargins(0, 0, 0, 0)
-        network_loop_layout.setSpacing(10)
+        loop_controls_layout.addSpacing(28)
 
         network_loop_label = QLabel("网络路径循环：")
         network_loop_label.setStyleSheet("font-size: 13px;")
-        network_loop_layout.addWidget(network_loop_label)
-        self._add_info_button(network_loop_layout, "启用后会额外预热列表末尾，打开目录会稍慢。")
+        loop_controls_layout.addWidget(network_loop_label)
 
         self.network_loop_switch = Switch()
         self.network_loop_switch.setChecked(self.app_config.network_loop_enabled)
         self.network_loop_switch.toggled.connect(self.on_network_loop_changed)
-        network_loop_layout.addWidget(self.network_loop_switch)
+        loop_controls_layout.addWidget(self.network_loop_switch)
+        self._add_info_button(loop_controls_layout, "启用后会额外预热列表末尾，打开目录会稍慢。")
 
-        network_loop_layout.addStretch()
-        loop_layout.addWidget(network_loop_widget)
+        loop_controls_layout.addStretch()
+        loop_layout.addWidget(loop_controls_widget)
 
         layout.addWidget(loop_group)
 
@@ -737,7 +664,6 @@ class SettingsDialog(QDialog):
         info_title_layout = QHBoxLayout()
         info_title_layout.setSpacing(6)
         self._add_icon_title(info_title_layout, "info", "配置信息")
-        self._add_info_button(info_title_layout, "显示当前配置格式版本和配置文件位置。")
         info_title_layout.addStretch()
         info_layout.addLayout(info_title_layout)
 
@@ -768,7 +694,6 @@ class SettingsDialog(QDialog):
         geo_layout.setSpacing(10)
 
         self._add_icon_title(geo_layout, "layout", "记住窗口位置和大小", font_size=13)
-        self._add_info_button(geo_layout, "退出时保存窗口位置、大小和最大化状态。")
 
         geo_layout.addStretch()
 
@@ -777,6 +702,7 @@ class SettingsDialog(QDialog):
         geo_layout.addWidget(switch_label)
 
         self.remember_geometry_switch = Switch()
+        self.remember_geometry_switch.setToolTip("退出时保存窗口位置、大小和最大化状态")
         self.remember_geometry_switch.setChecked(self.app_config.remember_window_geometry)
         self.remember_geometry_switch.toggled.connect(self._on_remember_geometry_changed)
         geo_layout.addWidget(self.remember_geometry_switch)
@@ -806,7 +732,6 @@ class SettingsDialog(QDialog):
         header_layout = QHBoxLayout()
 
         self._add_icon_title(header_layout, "search", "缩放范围")
-        self._add_info_button(header_layout, "限制图片可缩小和放大的范围。")
 
         header_layout.addStretch()
 
@@ -1180,27 +1105,6 @@ class SettingsDialog(QDialog):
         # 触发主窗口的教程
         if hasattr(self.parent(), 'start_tutorial'):
             self.parent().start_tutorial()
-
-    def clear_directory_history(self):
-        """清除目录历史"""
-        msgBox = ThemedMessageBox(self)
-        msgBox.setWindowTitle("确认清除")
-        msgBox.setText("确定要清除工作目录历史记录吗？")
-        msgBox.setIcon(QMessageBox.Icon.Question)
-        yes_btn = msgBox.addButton("是", QMessageBox.ButtonRole.YesRole)
-        no_btn = msgBox.addButton("否", QMessageBox.ButtonRole.NoRole)
-        msgBox.setDefaultButton(no_btn)
-        msgBox.exec()
-
-        if msgBox.clickedButton() == yes_btn:
-            if hasattr(self.app_config, "clear_recent_directories"):
-                self.app_config.clear_recent_directories()
-            else:
-                self.app_config.last_opened_directory = ""
-            self.last_dir_label.setText("（无）")
-            if self.parent() and hasattr(self.parent(), "_refresh_empty_state_recent_dirs"):
-                self.parent()._refresh_empty_state_recent_dirs()
-            toast_success(self, "历史记录已清除")
 
     def clear_smb_cache(self):
         """清除SMB缓存"""
@@ -1643,17 +1547,6 @@ class SettingsDialog(QDialog):
         all_labels = self.findChildren(QLabel)
         all_checkboxes = self.findChildren(QCheckBox)
 
-        # 手动更新特殊标签
-        if hasattr(self, 'last_dir_label') and self.last_dir_label:
-            self.last_dir_label.setStyleSheet(f"""
-                color: {c.TEXT_PRIMARY};
-                padding: 10px;
-                background-color: {c.BACKGROUND_SECONDARY};
-                border-radius: 4px;
-                font-size: 12px;
-                font-family: monospace;
-            """)
-
         # 手动更新所有缓存路径标签（基础Tab和高级Tab）
         cache_labels = [label for label in all_labels if label.objectName() == "cacheDirLabel"]
         for cache_label in cache_labels:
@@ -1680,7 +1573,7 @@ class SettingsDialog(QDialog):
         # 处理所有QLabel
         for label in all_labels:
             # 跳过特殊的状态标签（它有自己的颜色处理）
-            if label.objectName() in ("tutorialStatusLabel", "lastDirLabel", "cacheDirLabel", "cacheSizeLabel"):
+            if label.objectName() in ("tutorialStatusLabel", "cacheDirLabel", "cacheSizeLabel"):
                 continue
 
             current_style = label.styleSheet()
