@@ -40,7 +40,7 @@ class InfoPanel(QWidget):
         main_layout.addWidget(self.statistics_panel, 0)
 
         # 提示文本 - 固定高度
-        self.tips_label = QLabel('💡 ↑↓选择类别 | Enter确认 | Tab模型预测 | 滚轮缩放')
+        self.tips_label = QLabel('↑↓选类 · 双击/Enter归类 · Ctrl+Z撤销 · Tab预测 · 滚轮缩放')
         self.tips_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         main_layout.addWidget(self.tips_label, 0)
 
@@ -74,15 +74,15 @@ class InfoPanel(QWidget):
             }}
         """)
 
-        # 更新提示文本样式
+        # 更新提示文本样式（中性柔和底色，避免误用警示黄/橙色分散注意力）
         if self.tips_label:
             self.tips_label.setStyleSheet(f"""
                 QLabel {{
                     color: {c.TEXT_SECONDARY};
                     font-size: 11px;
                     padding: 4px 8px;
-                    background-color: {c.WARNING_LIGHT if not default_theme.is_dark else c.BACKGROUND_SECONDARY};
-                    border: 1px solid {c.WARNING};
+                    background-color: {c.BACKGROUND_SECONDARY};
+                    border: 1px solid {c.BORDER_LIGHT};
                     border-radius: 4px;
                     margin: 2px 0px;
                     max-height: 24px;

@@ -1,6 +1,8 @@
 """图片显示面板 - 负责图片显示区域的布局和交互"""
 import logging
-from PyQt6.QtCore import QEvent, QTimer, Qt, pyqtSignal
+from pathlib import Path
+from typing import List, Optional
+from PyQt6.QtCore import QEvent, QSize, QTimer, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -12,8 +14,9 @@ from PyQt6.QtWidgets import (
 )
 
 from ...components.widgets.enhanced_image_label import EnhancedImageLabel
+from ...components.styles.icons import create_vector_icon, create_vector_pixmap
 from ...components.styles.theme import default_theme
-from ...components.dialog_utils import style_icon_button
+from ...components.dialog_utils import style_button, style_icon_button
 from ...components.toast import toast_success, toast_warning
 
 
@@ -26,6 +29,10 @@ class ImageViewPanel(QWidget):
 
     # 信号定义
     remove_requested = pyqtSignal()
+    open_directory_requested = pyqtSignal()
+    reopen_last_directory_requested = pyqtSignal(str)
+    remove_recent_directory_requested = pyqtSignal(str)
+    folder_dropped = pyqtSignal(str)
 
     def __init__(self, parent=None):
         """初始化图片显示面板
@@ -35,12 +42,26 @@ class ImageViewPanel(QWidget):
         """
         super().__init__(parent)
         self.logger = logging.getLogger(__name__)
+        self.setAcceptDrops(True)
 
         # UI组件
         self.image_scroll_area = None
         self.image_label = None
         self.delete_button = None
+        self.title_icon_label = None
         self.title_label = None
+        self.empty_state_card = None
+        self.empty_title_label = None
+        self.empty_subtitle_label = None
+        self.empty_open_button = None
+        self.empty_reopen_button = None
+        self.recent_dirs_divider = None
+        self.recent_dirs_header = None
+        self.recent_dirs_container = None
+        self.recent_dirs_layout = None
+        self._recent_dir_entries: List[str] = []
+        self._recent_row_buttons: List[tuple] = []  # (QPushButton, raw_path)
+        self._last_directory_path: Optional[str] = None
         self.prediction_loading_overlay = None
         self.prediction_loading_icon = None
         self.prediction_loading_text = None
@@ -79,9 +100,268 @@ class ImageViewPanel(QWidget):
 
         self.image_label = EnhancedImageLabel()
         self.image_scroll_area.setWidget(self.image_label)
+        self._create_empty_state_overlay()
         self._create_prediction_overlays()
 
         main_layout.addWidget(self.image_scroll_area, 1)  # 主要拉伸权重
+
+    def _create_empty_state_overlay(self):
+        """创建未打开目录时的引导空状态卡片（支持点击打开与拖放目录提示）。"""
+        viewport = self.image_scroll_area.viewport()
+        self.empty_state_card = QFrame(viewport)
+        self.empty_state_card.setObjectName("preview_empty_state")
+        card_layout = QVBoxLayout(self.empty_state_card)
+        card_layout.setContentsMargins(32, 28, 32, 28)
+        card_layout.setSpacing(12)
+        card_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.empty_title_label = QLabel("打开图片目录开始分类")
+        self.empty_title_label.setObjectName("preview_empty_title")
+        self.empty_title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        card_layout.addWidget(self.empty_title_label)
+
+        self.empty_subtitle_label = QLabel(
+            "将包含图片的文件夹直接拖入窗口，或点击下方按钮选择目录"
+        )
+        self.empty_subtitle_label.setObjectName("preview_empty_subtitle")
+        self.empty_subtitle_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_subtitle_label.setWordWrap(True)
+        card_layout.addWidget(self.empty_subtitle_label)
+
+        actions_row = QHBoxLayout()
+        actions_row.setSpacing(10)
+        actions_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.empty_open_button = QPushButton("打开图片目录 (Ctrl+O)")
+        self.empty_open_button.setObjectName("preview_empty_open_button")
+        self.empty_open_button.setIconSize(QSize(19, 15))
+        style_button(self.empty_open_button, "primary", "standard", min_width=184)
+        self.empty_open_button.clicked.connect(self.open_directory_requested.emit)
+        actions_row.addWidget(self.empty_open_button)
+
+        # 保留快捷引用（兼容旧测试/调用）
+        self.empty_reopen_button = QPushButton("继续上次目录")
+        self.empty_reopen_button.setObjectName("preview_empty_reopen_button")
+        style_button(self.empty_reopen_button, "secondary", "standard", min_width=140)
+        self.empty_reopen_button.clicked.connect(self._on_reopen_last_clicked)
+        self.empty_reopen_button.hide()
+
+        card_layout.addLayout(actions_row)
+
+        # 最近打开目录列表（最多 5 条，替代启动阻塞模态弹窗）
+        self.recent_dirs_divider = QFrame()
+        self.recent_dirs_divider.setObjectName("preview_empty_divider")
+        self.recent_dirs_divider.setFixedHeight(1)
+        self.recent_dirs_divider.hide()
+        card_layout.addWidget(self.recent_dirs_divider)
+
+        self.recent_dirs_header = QLabel("最近打开")
+        self.recent_dirs_header.setObjectName("preview_recent_header")
+        self.recent_dirs_header.hide()
+        card_layout.addWidget(self.recent_dirs_header)
+
+        self.recent_dirs_container = QWidget()
+        self.recent_dirs_container.setObjectName("preview_recent_container")
+        self.recent_dirs_layout = QVBoxLayout(self.recent_dirs_container)
+        self.recent_dirs_layout.setContentsMargins(0, 0, 0, 0)
+        self.recent_dirs_layout.setSpacing(6)
+        self.recent_dirs_container.hide()
+        card_layout.addWidget(self.recent_dirs_container)
+
+        self.empty_state_card.show()
+
+    def _on_reopen_last_clicked(self) -> None:
+        if self._last_directory_path:
+            self.reopen_last_directory_requested.emit(self._last_directory_path)
+
+    def _rebuild_recent_dir_rows(self) -> None:
+        """重建空状态卡片内的最近打开目录列表（最多 5 条）。"""
+        if self.recent_dirs_layout is None:
+            return
+        while self.recent_dirs_layout.count():
+            item = self.recent_dirs_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self._recent_row_buttons.clear()
+
+        if not self._recent_dir_entries:
+            self.recent_dirs_divider.hide()
+            self.recent_dirs_header.hide()
+            self.recent_dirs_container.hide()
+            return
+
+        c = default_theme.colors
+        for raw_path in self._recent_dir_entries[:5]:
+            row_widget = QWidget()
+            row_layout = QHBoxLayout(row_widget)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(6)
+
+            p = Path(raw_path)
+            folder_name = p.name or raw_path
+            parent_str = str(p.parent) if p.parent != p else ""
+
+            open_btn = QPushButton(folder_name)
+            open_btn.setObjectName("preview_recent_item_button")
+            open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            open_btn.setToolTip(raw_path)
+            open_btn.setFixedHeight(34)
+            open_btn.setIconSize(QSize(18, 14))
+            open_btn.setIcon(create_vector_icon("folder", c.TEXT_SECONDARY, 14, right_gap=4))
+            open_btn.clicked.connect(
+                lambda _checked=False, target=raw_path: self.reopen_last_directory_requested.emit(target)
+            )
+            row_layout.addWidget(open_btn, 1)
+            self._recent_row_buttons.append((open_btn, raw_path))
+
+            remove_btn = QPushButton("×")
+            remove_btn.setObjectName("preview_recent_remove_button")
+            remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            remove_btn.setToolTip("从最近记录中移除")
+            remove_btn.setFixedSize(26, 26)
+            remove_btn.clicked.connect(
+                lambda _checked=False, target=raw_path: self.remove_recent_directory_requested.emit(target)
+            )
+            row_layout.addWidget(remove_btn, 0)
+
+            self.recent_dirs_layout.addWidget(row_widget)
+
+        self.recent_dirs_divider.show()
+        self.recent_dirs_header.show()
+        self.recent_dirs_container.show()
+        self._apply_recent_dirs_theme()
+        self._update_recent_row_elided_texts()
+
+    def _update_recent_row_elided_texts(self, card_width: Optional[int] = None) -> None:
+        """按实际像素宽度对每条最近目录的父路径做中间省略，防止中文字宽截断。"""
+        if not self._recent_row_buttons:
+            return
+        effective_card_w = card_width or (
+            self.empty_state_card.width() if self.empty_state_card else 520
+        )
+        # 扣除卡片左右内边距(64)、删除按钮与间距(32)、按钮内边距与图标(46)
+        avail_px = max(160, effective_card_w - 148)
+        for btn, raw_path in self._recent_row_buttons:
+            p = Path(raw_path)
+            folder_name = p.name or raw_path
+            parent_str = str(p.parent) if p.parent != p else ""
+            fm = btn.fontMetrics()
+            folder_px = fm.horizontalAdvance(folder_name)
+            gap_str = "  ·  "
+            gap_px = fm.horizontalAdvance(gap_str)
+            if parent_str and avail_px - folder_px - gap_px >= 60:
+                elided_parent = fm.elidedText(
+                    parent_str,
+                    Qt.TextElideMode.ElideMiddle,
+                    avail_px - folder_px - gap_px,
+                )
+                btn.setText(f"{folder_name}{gap_str}{elided_parent}")
+            else:
+                btn.setText(
+                    fm.elidedText(folder_name, Qt.TextElideMode.ElideRight, avail_px)
+                )
+
+    def _apply_recent_dirs_theme(self) -> None:
+        c = default_theme.colors
+        if self.recent_dirs_divider:
+            self.recent_dirs_divider.setStyleSheet(
+                f"background-color: {c.BORDER_LIGHT}; border: none;"
+            )
+        if self.recent_dirs_header:
+            self.recent_dirs_header.setStyleSheet(
+                f"QLabel {{ color: {c.TEXT_SECONDARY}; font-size: 12px; font-weight: 600; background: transparent; border: none; }}"
+            )
+        if self.recent_dirs_container:
+            self.recent_dirs_container.setStyleSheet(f"""
+                QWidget#preview_recent_container {{
+                    background: transparent;
+                    border: none;
+                }}
+                QPushButton#preview_recent_item_button {{
+                    text-align: left;
+                    padding: 0 10px;
+                    background-color: {c.BACKGROUND_SECONDARY};
+                    color: {c.TEXT_PRIMARY};
+                    border: 1px solid {c.BORDER_LIGHT};
+                    border-radius: 6px;
+                    font-size: 12px;
+                }}
+                QPushButton#preview_recent_item_button:hover {{
+                    background-color: {c.BACKGROUND_HOVER};
+                    border-color: {c.PRIMARY};
+                }}
+                QPushButton#preview_recent_remove_button {{
+                    background: transparent;
+                    color: {c.TEXT_SECONDARY};
+                    border: none;
+                    border-radius: 4px;
+                    font-size: 14px;
+                }}
+                QPushButton#preview_recent_remove_button:hover {{
+                    background-color: {c.BACKGROUND_HOVER};
+                    color: {c.ERROR};
+                }}
+            """)
+        for btn, _raw_path in self._recent_row_buttons:
+            btn.setIcon(create_vector_icon("folder", c.TEXT_SECONDARY, 14, right_gap=4))
+
+    def set_empty_state(
+        self,
+        visible: bool,
+        last_dir: Optional[str] = None,
+        recent_dirs: Optional[List[str]] = None,
+    ) -> None:
+        """显示或隐藏预览区空状态引导卡，支持展示最多 5 条最近打开目录。"""
+        if self.empty_state_card is None:
+            return
+        if recent_dirs is not None or last_dir is not None:
+            source_list: List[str] = []
+            if recent_dirs is not None:
+                source_list = [str(p) for p in recent_dirs if p]
+            elif last_dir:
+                candidate = Path(last_dir)
+                is_unc = last_dir.startswith("\\\\") or "://" in last_dir
+                if is_unc or (candidate.exists() and candidate.is_dir()):
+                    source_list = [str(candidate)]
+            self._recent_dir_entries = source_list[:5]
+            self._last_directory_path = self._recent_dir_entries[0] if self._recent_dir_entries else None
+            self._rebuild_recent_dir_rows()
+        if visible:
+            self.empty_state_card.show()
+            self._position_prediction_overlays()
+            self.empty_state_card.raise_()
+            QTimer.singleShot(0, self._position_prediction_overlays)
+        else:
+            self.empty_state_card.hide()
+
+    @staticmethod
+    def _extract_dropped_directory(mime_data) -> Optional[str]:
+        if mime_data is None or not mime_data.hasUrls():
+            return None
+        for url in mime_data.urls():
+            if not url.isLocalFile():
+                continue
+            path = Path(url.toLocalFile())
+            if path.is_dir():
+                return str(path)
+            if path.is_file():
+                return str(path.parent)
+        return None
+
+    def dragEnterEvent(self, event):
+        if self._extract_dropped_directory(event.mimeData()):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event):
+        dropped_dir = self._extract_dropped_directory(event.mimeData())
+        if dropped_dir:
+            event.acceptProposedAction()
+            self.folder_dropped.emit(dropped_dir)
+        else:
+            event.ignore()
 
     def _create_prediction_overlays(self):
         """创建覆盖在图片预览上的推理动画和预测结果卡片。"""
@@ -129,18 +409,24 @@ class ImageViewPanel(QWidget):
         title_layout.setContentsMargins(6, 4, 6, 4)
         title_layout.setSpacing(8)
 
-        # 标题
-        self.title_label = QLabel("🖼️ 图片预览")
+        # 标题（单色矢量图标 + 文本）
+        self.title_icon_label = QLabel()
+        self.title_icon_label.setFixedSize(16, 16)
+        self.title_icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title_layout.addWidget(self.title_icon_label)
+
+        self.title_label = QLabel("图片预览")
         title_layout.addWidget(self.title_label)
         title_layout.addStretch()
 
-        # 移除按钮
+        # 移除按钮（单色矢量垃圾桶图标）
         self.delete_button = self._create_toolbar_button(
-            '🗑', 'remove_button',
-            '移除当前图片到移除目录',
+            '', 'remove_button',
+            '移除当前图片到移除目录 (Delete)',
             self._on_remove_clicked,
             size=(32, 32)
         )
+        self.delete_button.setIconSize(QSize(16, 16))
         style_icon_button(self.delete_button, "danger")
         title_layout.addWidget(self.delete_button)
 
@@ -165,6 +451,8 @@ class ImageViewPanel(QWidget):
 
     def set_image(self, pixmap):
         """显示图片"""
+        if pixmap is not None:
+            self.set_empty_state(False)
         if self.image_label:
             self.image_label.set_image(pixmap)
 
@@ -246,6 +534,19 @@ class ImageViewPanel(QWidget):
         if not self.image_scroll_area:
             return
         viewport = self.image_scroll_area.viewport()
+        if self.empty_state_card:
+            available_w = max(320, viewport.width() - 48)
+            card_w = min(540, available_w)
+            self.empty_state_card.setFixedWidth(card_w)
+            self._update_recent_row_elided_texts(card_w)
+            if self.empty_state_card.layout() is not None:
+                self.empty_state_card.layout().invalidate()
+                self.empty_state_card.layout().activate()
+            card_h = self.empty_state_card.sizeHint().height()
+            self.empty_state_card.resize(card_w, card_h)
+            ex = max(16, (viewport.width() - card_w) // 2)
+            ey = max(16, (viewport.height() - card_h) // 2)
+            self.empty_state_card.move(ex, ey)
         if self.prediction_loading_overlay:
             self.prediction_loading_overlay.setGeometry(viewport.rect())
         if self.prediction_result_card:
@@ -294,7 +595,10 @@ class ImageViewPanel(QWidget):
                 }}
             """)
 
-        # 更新标题标签
+        # 更新标题标签与矢量图标
+        if self.title_icon_label:
+            self.title_icon_label.setPixmap(create_vector_pixmap("image", c.PRIMARY, 16))
+            self.title_icon_label.setStyleSheet("background: transparent; border: none;")
         if self.title_label:
             self.title_label.setStyleSheet(f"""
                 QLabel {{
@@ -317,10 +621,47 @@ class ImageViewPanel(QWidget):
 
         if self.delete_button:
             style_icon_button(self.delete_button, "danger")
+            self.delete_button.setIcon(create_vector_icon("trash", c.TEXT_ON_PRIMARY, 16))
 
         # 更新EnhancedImageLabel背景
         if self.image_label and hasattr(self.image_label, 'apply_theme'):
             self.image_label.apply_theme()
+
+        if self.empty_state_card:
+            self.empty_state_card.setStyleSheet(f"""
+                QFrame#preview_empty_state {{
+                    background-color: {c.BACKGROUND_CARD};
+                    border: 1px solid {c.BORDER_LIGHT};
+                    border-radius: 12px;
+                }}
+            """)
+            if self.empty_title_label:
+                self.empty_title_label.setStyleSheet(f"""
+                    QLabel {{
+                        color: {c.TEXT_PRIMARY};
+                        background: transparent;
+                        border: none;
+                        font-size: 16px;
+                        font-weight: 600;
+                    }}
+                """)
+            if self.empty_subtitle_label:
+                self.empty_subtitle_label.setStyleSheet(f"""
+                    QLabel {{
+                        color: {c.TEXT_SECONDARY};
+                        background: transparent;
+                        border: none;
+                        font-size: 13px;
+                    }}
+                """)
+            if self.empty_open_button:
+                style_button(self.empty_open_button, "primary", "standard", min_width=184)
+                self.empty_open_button.setIcon(
+                    create_vector_icon("folder", c.TEXT_ON_PRIMARY, 15, right_gap=4)
+                )
+            if self.empty_reopen_button:
+                style_button(self.empty_reopen_button, "secondary", "standard", min_width=140)
+            self._apply_recent_dirs_theme()
 
         self._apply_prediction_overlay_theme()
 

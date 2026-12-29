@@ -10,15 +10,17 @@ from PyQt6.QtWidgets import (
     QWidget, QCheckBox, QGroupBox, QScrollArea, QComboBox,
     QDoubleSpinBox, QSpinBox, QToolButton, QToolTip
 )
-from PyQt6.QtCore import Qt, QTimer, QEvent
+from PyQt6.QtCore import Qt, QTimer, QEvent, QSize
 
 from utils.app_config import get_app_config
 from utils.paths import get_cache_dir
 from core.update_utils import normalize_update_proxy
 from ...components.toast import toast_info, toast_success, toast_warning, toast_error
+from ...components.styles.icons import create_vector_icon, create_vector_pixmap
 from ...components.styles.theme import default_theme
 from ...components.styles import ButtonStyles
 from ...components.dialog_utils import ThemedMessageBox, configure_dialog, style_button
+from ...components.widgets.segmented_control import SegmentedControl
 from ...components.widgets.switch import Switch
 
 class SettingsDialog(QDialog):
@@ -29,6 +31,7 @@ class SettingsDialog(QDialog):
         self.logger = logging.getLogger(__name__)
         self.app_config = get_app_config()
         self._centered = False
+        self._vector_icon_labels = []
 
         # 临时存储配置（用于取消操作）
         self.temp_config = {}
@@ -52,14 +55,15 @@ class SettingsDialog(QDialog):
 
         # 创建Tab控件
         self.tab_widget = QTabWidget()
+        self.tab_widget.setIconSize(QSize(15, 15))
 
         # 基本设置Tab
         basic_tab = self.create_basic_tab()
-        self.tab_widget.addTab(basic_tab, "⚙️ 基本设置")
+        self.tab_widget.addTab(basic_tab, create_vector_icon("settings", default_theme.colors.TEXT_PRIMARY, 15), "基本设置")
 
         # 高级设置Tab
         advanced_tab = self.create_advanced_tab()
-        self.tab_widget.addTab(advanced_tab, "🔧 高级设置")
+        self.tab_widget.addTab(advanced_tab, create_vector_icon("sliders", default_theme.colors.TEXT_PRIMARY, 15), "高级设置")
 
         layout.addWidget(self.tab_widget)
 
@@ -75,6 +79,33 @@ class SettingsDialog(QDialog):
 
         # 应用主题样式
         self._apply_theme()
+
+    def _add_icon_title(
+        self,
+        layout,
+        icon_kind: str,
+        text: str,
+        *,
+        font_size: int = 14,
+        bold: bool = True,
+        icon_size: int = 15,
+    ) -> QLabel:
+        """在标题行添加统一的单色矢量图标与文本标签，并登记以便主题切换刷新。"""
+        icon_label = QLabel()
+        icon_label.setFixedSize(icon_size, icon_size)
+        icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        icon_label.setStyleSheet("background: transparent; border: none;")
+        icon_label.setPixmap(
+            create_vector_pixmap(icon_kind, default_theme.colors.TEXT_SECONDARY, icon_size)
+        )
+        self._vector_icon_labels.append((icon_label, icon_kind, icon_size))
+        layout.addWidget(icon_label, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        title = QLabel(text)
+        weight = "bold" if bold else "normal"
+        title.setStyleSheet(f"font-size: {font_size}px; font-weight: {weight};")
+        layout.addWidget(title, 0, Qt.AlignmentFlag.AlignVCenter)
+        return title
 
     def _add_info_button(self, layout, text: str) -> QToolButton:
         """在功能项旁添加可悬浮、可点击的简短说明入口。"""
@@ -98,7 +129,7 @@ class SettingsDialog(QDialog):
     def create_appearance_section(self) -> QGroupBox:
         """创建外观设置区域"""
 
-        group = QGroupBox("🎨 外观设置")
+        group = QGroupBox("外观设置")
         layout = QVBoxLayout(group)
         layout.setContentsMargins(15, 15, 15, 15)
         layout.setSpacing(15)
@@ -110,33 +141,28 @@ class SettingsDialog(QDialog):
 
         theme_title_layout = QHBoxLayout()
         theme_title_layout.setSpacing(6)
-        theme_title = QLabel("🌓 主题模式")
-        theme_title.setStyleSheet("font-size: 14px; font-weight: bold;")
-        theme_title_layout.addWidget(theme_title)
+        self._add_icon_title(theme_title_layout, "contrast", "主题模式")
         self._add_info_button(theme_title_layout, "选择浅色、深色或跟随系统主题。")
         theme_title_layout.addStretch()
         theme_layout.addLayout(theme_title_layout)
 
-        # 主题选择下拉列表和自动切换开关（横向布局）
+        # 主题平铺分段切换控件（支持平滑滑动）和自动切换开关（横向布局）
         theme_select_layout = QHBoxLayout()
-        theme_select_layout.setSpacing(10)
+        theme_select_layout.setSpacing(12)
 
-        self.theme_combo = QComboBox()
-        self.theme_combo.addItem("☀️  浅色主题", "light")
-        self.theme_combo.addItem("🌙  深色主题", "dark")
-        self.theme_combo.addItem("💻  跟随系统", "system")
-        self.theme_combo.setMinimumHeight(40)
-        # 禁用滚轮切换
-        self.theme_combo.wheelEvent = lambda event: None
+        self.theme_combo = SegmentedControl(self)
+        self.theme_combo.setObjectName("themeSegmentedControl")
+        self.theme_combo.setMinimumWidth(288)
+        self.theme_combo.addItem("浅色", "light", icon_kind="sun")
+        self.theme_combo.addItem("深色", "dark", icon_kind="moon")
+        self.theme_combo.addItem("跟随系统", "system", icon_kind="monitor")
         self.theme_combo.currentIndexChanged.connect(self.on_theme_combo_changed)
         theme_select_layout.addWidget(self.theme_combo)
 
         theme_select_layout.addStretch()
 
         # 自动切换标签和Switch
-        auto_label = QLabel("⏰ 自动切换")
-        auto_label.setStyleSheet("font-size: 13px;")
-        theme_select_layout.addWidget(auto_label)
+        self._add_icon_title(theme_select_layout, "clock", "自动切换", font_size=13, bold=False, icon_size=14)
         self._add_info_button(theme_select_layout, "每天 8:00-18:00 使用浅色，其余时间使用深色。")
 
         self.auto_theme_switch = Switch()
@@ -183,7 +209,7 @@ class SettingsDialog(QDialog):
     def create_tutorial_section(self) -> QGroupBox:
         """创建教程设置区域"""
         c = default_theme.colors
-        group = QGroupBox("🎓 教程设置")
+        group = QGroupBox("教程设置")
         layout = QVBoxLayout(group)
         layout.setContentsMargins(15, 15, 15, 15)
         layout.setSpacing(20)
@@ -196,22 +222,20 @@ class SettingsDialog(QDialog):
         # 标题
         status_title_layout = QHBoxLayout()
         status_title_layout.setSpacing(6)
-        status_title = QLabel("📚 教程状态")
-        status_title.setStyleSheet("font-size: 14px; font-weight: bold;")
-        status_title_layout.addWidget(status_title)
+        self._add_icon_title(status_title_layout, "book", "教程状态")
         self._add_info_button(status_title_layout, "查看教程状态，或重新启动交互式教程。")
         status_title_layout.addStretch()
         status_layout.addLayout(status_title_layout)
 
         # 确定当前状态
         if self.app_config.tutorial_completed:
-            status_text = "✅ 教程已完成"
+            status_text = "教程已完成"
             status_color = c.SUCCESS
         elif self.app_config.tutorial_skipped:
-            status_text = "⏭️ 教程已跳过"
+            status_text = "教程已跳过"
             status_color = c.WARNING
         else:
-            status_text = "⏸️ 教程未开始"
+            status_text = "教程未开始"
             status_color = c.TEXT_SECONDARY
 
         # 状态显示和按钮（横向布局）
@@ -324,7 +348,7 @@ class SettingsDialog(QDialog):
 
     def create_log_toast_section(self) -> QGroupBox:
         """创建日志和Toast级别设置区域"""
-        group = QGroupBox("📝 日志与提示")
+        group = QGroupBox("日志与提示")
         layout = QVBoxLayout(group)
         layout.setContentsMargins(15, 15, 15, 15)
         layout.setSpacing(20)
@@ -340,19 +364,17 @@ class SettingsDialog(QDialog):
         log_header_layout.setContentsMargins(0, 0, 0, 0)
         log_header_layout.setSpacing(10)
 
-        log_title = QLabel("📋 日志保存级别")
-        log_title.setStyleSheet("font-size: 14px; font-weight: bold;")
-        log_header_layout.addWidget(log_title)
+        self._add_icon_title(log_header_layout, "file_text", "日志保存级别")
         self._add_info_button(log_header_layout, "控制写入日志文件的最低消息级别。")
 
         log_header_layout.addStretch()
 
         self.log_level_combo = QComboBox()
-        self.log_level_combo.addItem("🐛 DEBUG - 调试信息", "DEBUG")
-        self.log_level_combo.addItem("ℹ️  INFO - 一般信息", "INFO")
-        self.log_level_combo.addItem("⚠️  WARNING - 警告信息", "WARNING")
-        self.log_level_combo.addItem("❌ ERROR - 错误信息", "ERROR")
-        self.log_level_combo.addItem("🔥 CRITICAL - 严重错误", "CRITICAL")
+        self.log_level_combo.addItem("DEBUG - 调试信息", "DEBUG")
+        self.log_level_combo.addItem("INFO - 一般信息", "INFO")
+        self.log_level_combo.addItem("WARNING - 警告信息", "WARNING")
+        self.log_level_combo.addItem("ERROR - 错误信息", "ERROR")
+        self.log_level_combo.addItem("CRITICAL - 严重错误", "CRITICAL")
         self.log_level_combo.setMinimumHeight(36)
         self.log_level_combo.setMinimumWidth(220)
         # 禁用滚轮切换
@@ -380,18 +402,16 @@ class SettingsDialog(QDialog):
         toast_header_layout.setContentsMargins(0, 0, 0, 0)
         toast_header_layout.setSpacing(10)
 
-        toast_title = QLabel("💬 Toast提示级别")
-        toast_title.setStyleSheet("font-size: 14px; font-weight: bold;")
-        toast_header_layout.addWidget(toast_title)
+        self._add_icon_title(toast_header_layout, "bell", "Toast 提示级别")
         self._add_info_button(toast_header_layout, "控制界面右上角显示的最低提示级别。")
 
         toast_header_layout.addStretch()
 
         self.toast_level_combo = QComboBox()
-        self.toast_level_combo.addItem("🐛 DEBUG - 所有提示", "DEBUG")
-        self.toast_level_combo.addItem("ℹ️  INFO - 一般及以上", "INFO")
-        self.toast_level_combo.addItem("⚠️  WARNING - 警告及错误", "WARNING")
-        self.toast_level_combo.addItem("❌ ERROR - 仅错误提示", "ERROR")
+        self.toast_level_combo.addItem("DEBUG - 所有提示", "DEBUG")
+        self.toast_level_combo.addItem("INFO - 一般及以上", "INFO")
+        self.toast_level_combo.addItem("WARNING - 警告及错误", "WARNING")
+        self.toast_level_combo.addItem("ERROR - 仅错误提示", "ERROR")
         self.toast_level_combo.setMinimumHeight(36)
         self.toast_level_combo.setMinimumWidth(220)
         # 禁用滚轮切换
@@ -412,7 +432,7 @@ class SettingsDialog(QDialog):
 
     def create_advanced_update_section(self) -> QGroupBox:
         """创建更新代理设置区域。"""
-        group = QGroupBox("🚀 更新代理")
+        group = QGroupBox("更新代理")
         layout = QVBoxLayout(group)
         layout.setContentsMargins(15, 15, 15, 15)
         layout.setSpacing(10)
@@ -446,7 +466,7 @@ class SettingsDialog(QDialog):
 
     def create_directory_section(self) -> QGroupBox:
         """创建工作目录设置区域"""
-        group = QGroupBox("📁 工作目录")
+        group = QGroupBox("工作目录")
         layout = QVBoxLayout(group)
         layout.setContentsMargins(15, 15, 15, 15)
         layout.setSpacing(20)
@@ -462,9 +482,7 @@ class SettingsDialog(QDialog):
         dir_header_layout.setContentsMargins(0, 0, 0, 0)
         dir_header_layout.setSpacing(10)
 
-        dir_title = QLabel("📁 最后打开的目录")
-        dir_title.setStyleSheet("font-size: 14px; font-weight: bold;")
-        dir_header_layout.addWidget(dir_title)
+        self._add_icon_title(dir_header_layout, "folder", "最后打开的目录")
         self._add_info_button(dir_header_layout, "记录最近打开的工作目录，可随时清除记录。")
 
         dir_header_layout.addStretch()
@@ -483,10 +501,9 @@ class SettingsDialog(QDialog):
 
         # 构建带网络路径标记的显示文本
         if last_dir:
-            path_type_icon = "🌐" if is_network else "💾"
             path_type_text = "网络路径" if is_network else "本地路径"
             drive = Path(last_dir).drive if last_dir else ""
-            display_text = f"{path_type_icon} {last_dir}\n({drive} - {path_type_text})"
+            display_text = f"{last_dir}\n({drive} - {path_type_text})"
         else:
             display_text = "（无）"
 
@@ -512,7 +529,7 @@ class SettingsDialog(QDialog):
     def create_smb_section(self) -> QGroupBox:
         """创建SMB缓存设置区域"""
 
-        group = QGroupBox("🌐 网络缓存")
+        group = QGroupBox("网络缓存")
         layout = QVBoxLayout(group)
         layout.setContentsMargins(15, 15, 15, 15)
         layout.setSpacing(20)
@@ -528,9 +545,7 @@ class SettingsDialog(QDialog):
         smb_header_layout.setContentsMargins(0, 0, 0, 0)
         smb_header_layout.setSpacing(10)
 
-        smb_title = QLabel("🌐 SMB/NAS 缓存")
-        smb_title.setStyleSheet("font-size: 14px; font-weight: bold;")
-        smb_header_layout.addWidget(smb_title)
+        self._add_icon_title(smb_header_layout, "globe", "SMB/NAS 缓存")
         self._add_info_button(smb_header_layout, "缓存网络图片以减少重复读取，可手动清理。")
 
         smb_header_layout.addStretch()
@@ -588,9 +603,7 @@ class SettingsDialog(QDialog):
         warmup_header_layout.setContentsMargins(0, 0, 0, 0)
         warmup_header_layout.setSpacing(10)
 
-        warmup_title = QLabel("🔥 缓存预热")
-        warmup_title.setStyleSheet("font-size: 14px; font-weight: bold;")
-        warmup_header_layout.addWidget(warmup_title)
+        self._add_icon_title(warmup_header_layout, "zap", "缓存预热")
         self._add_info_button(warmup_header_layout, "打开网络目录时预先缓存前几张图片。")
 
         warmup_header_layout.addStretch()
@@ -671,9 +684,7 @@ class SettingsDialog(QDialog):
         # 标题
         loop_title_layout = QHBoxLayout()
         loop_title_layout.setSpacing(6)
-        loop_title = QLabel("🔄 循环翻页")
-        loop_title.setStyleSheet("font-size: 14px; font-weight: bold;")
-        loop_title_layout.addWidget(loop_title)
+        self._add_icon_title(loop_title_layout, "repeat", "循环翻页")
         self._add_info_button(loop_title_layout, "到达列表首尾时继续翻页会跳转到另一端。")
         loop_title_layout.addStretch()
         loop_layout.addLayout(loop_title_layout)
@@ -725,9 +736,7 @@ class SettingsDialog(QDialog):
 
         info_title_layout = QHBoxLayout()
         info_title_layout.setSpacing(6)
-        info_title = QLabel("ℹ️ 配置信息")
-        info_title.setStyleSheet("font-size: 14px; font-weight: bold;")
-        info_title_layout.addWidget(info_title)
+        self._add_icon_title(info_title_layout, "info", "配置信息")
         self._add_info_button(info_title_layout, "显示当前配置格式版本和配置文件位置。")
         info_title_layout.addStretch()
         info_layout.addLayout(info_title_layout)
@@ -747,7 +756,7 @@ class SettingsDialog(QDialog):
 
     def create_window_section(self) -> QGroupBox:
         """创建窗口行为设置区域"""
-        group = QGroupBox("🖥️ 窗口")
+        group = QGroupBox("窗口")
         layout = QVBoxLayout(group)
         layout.setContentsMargins(15, 15, 15, 15)
         layout.setSpacing(12)
@@ -758,9 +767,7 @@ class SettingsDialog(QDialog):
         geo_layout.setContentsMargins(0, 0, 0, 0)
         geo_layout.setSpacing(10)
 
-        geo_label = QLabel("📐 记住窗口位置和大小")
-        geo_label.setStyleSheet("font-size: 13px; font-weight: bold;")
-        geo_layout.addWidget(geo_label)
+        self._add_icon_title(geo_layout, "layout", "记住窗口位置和大小", font_size=13)
         self._add_info_button(geo_layout, "退出时保存窗口位置、大小和最大化状态。")
 
         geo_layout.addStretch()
@@ -790,7 +797,7 @@ class SettingsDialog(QDialog):
         """创建图像预览设置区域"""
         c = default_theme.colors  # 主题颜色变量
 
-        group = QGroupBox("🖼️ 图像预览设置")
+        group = QGroupBox("图像预览设置")
         layout = QVBoxLayout(group)
         layout.setContentsMargins(15, 15, 15, 15)
         layout.setSpacing(15)
@@ -798,9 +805,7 @@ class SettingsDialog(QDialog):
         # 标题行：左边是缩放范围标题，右边是全局应用开关
         header_layout = QHBoxLayout()
 
-        zoom_title = QLabel("🔍 缩放范围")
-        zoom_title.setStyleSheet("font-size: 14px; font-weight: bold;")
-        header_layout.addWidget(zoom_title)
+        self._add_icon_title(header_layout, "search", "缩放范围")
         self._add_info_button(header_layout, "限制图片可缩小和放大的范围。")
 
         header_layout.addStretch()
@@ -952,8 +957,9 @@ class SettingsDialog(QDialog):
                 if hasattr(self.parent(), 'apply_theme'):
                     self.parent().apply_theme()
                 if hasattr(self.parent(), 'theme_button'):
-                    theme_icon = '☾' if actual_theme == "light" else '☼'
-                    self.parent().theme_button.setText(theme_icon)
+                    icon_kind = 'moon' if actual_theme == "light" else 'sun'
+                    self.parent().theme_button.setText('')
+                    self.parent().theme_button.setIcon(create_vector_icon(icon_kind, default_theme.colors.TEXT_PRIMARY, 15))
                     # 禁用主窗口的主题按钮
                     self.parent().theme_button.setEnabled(False)
                     self.parent().theme_button.setToolTip("已启用自动切换，点击查看提示")
@@ -1099,8 +1105,9 @@ class SettingsDialog(QDialog):
             # 更新主题按钮图标和启用状态
             if hasattr(self.parent(), 'theme_button'):
                 current_theme = self.app_config.theme
-                theme_icon = '☾' if current_theme == "light" else '☼'
-                self.parent().theme_button.setText(theme_icon)
+                icon_kind = 'moon' if current_theme == "light" else 'sun'
+                self.parent().theme_button.setText('')
+                self.parent().theme_button.setIcon(create_vector_icon(icon_kind, default_theme.colors.TEXT_PRIMARY, 15))
 
                 if mode == "system":
                     # 跟随系统模式：禁用主窗口按钮
@@ -1186,8 +1193,13 @@ class SettingsDialog(QDialog):
         msgBox.exec()
 
         if msgBox.clickedButton() == yes_btn:
-            self.app_config.last_opened_directory = ""
+            if hasattr(self.app_config, "clear_recent_directories"):
+                self.app_config.clear_recent_directories()
+            else:
+                self.app_config.last_opened_directory = ""
             self.last_dir_label.setText("（无）")
+            if self.parent() and hasattr(self.parent(), "_refresh_empty_state_recent_dirs"):
+                self.parent()._refresh_empty_state_recent_dirs()
             toast_success(self, "历史记录已清除")
 
     def clear_smb_cache(self):
@@ -1258,7 +1270,7 @@ class SettingsDialog(QDialog):
             else:
                 size_str = f"{total_size / (1024 * 1024 * 1024):.2f} GB"
 
-            self.cache_size_label.setText(f"📦 缓存大小：{size_str}（{file_count} 个文件）")
+            self.cache_size_label.setText(f"缓存大小：{size_str}（{file_count} 个文件）")
 
         except Exception as e:
             self.logger.error(f"更新缓存大小显示失败: {e}")
@@ -1307,7 +1319,7 @@ class SettingsDialog(QDialog):
         """恢复默认设置"""
         # 创建消息框（与删除类别确认框样式一致）
         msg_box = ThemedMessageBox(self)
-        msg_box.setWindowTitle("⚠️ 确认恢复默认")
+        msg_box.setWindowTitle("确认恢复默认")
         msg_box.setText("确定要恢复所有设置到默认值吗？")
         msg_box.setInformativeText("此操作不可撤销。")
         msg_box.setIcon(QMessageBox.Icon.Question)
@@ -1550,6 +1562,7 @@ class SettingsDialog(QDialog):
         """)
 
         self._style_action_buttons()
+        self._refresh_vector_icons()
 
         # SpinBox 使用自己的组合控件样式，避免父级 QLineEdit 内边距裁切数字。
         for spinbox in self.findChildren(QSpinBox):
@@ -1586,6 +1599,19 @@ class SettingsDialog(QDialog):
         # 强制刷新所有子组件的样式（防止缓存导致颜色不更新）
         # 参考主窗口的实现，确保主题切换时所有组件都能正确渲染新颜色
         self._refresh_all_widgets()
+
+    def _refresh_vector_icons(self):
+        """随明暗主题刷新设置页标签页、下拉项与标题行的单色矢量图标。"""
+        c = default_theme.colors
+        if hasattr(self, "tab_widget") and self.tab_widget is not None:
+            if self.tab_widget.count() >= 2:
+                self.tab_widget.setTabIcon(0, create_vector_icon("settings", c.TEXT_PRIMARY, 15))
+                self.tab_widget.setTabIcon(1, create_vector_icon("sliders", c.TEXT_PRIMARY, 15))
+        if hasattr(self, "theme_combo") and self.theme_combo is not None:
+            if hasattr(self.theme_combo, "refresh_theme"):
+                self.theme_combo.refresh_theme()
+        for icon_label, icon_kind, icon_size in getattr(self, "_vector_icon_labels", []):
+            icon_label.setPixmap(create_vector_pixmap(icon_kind, c.TEXT_SECONDARY, icon_size))
 
     def _style_action_buttons(self):
         """按按钮语义统一设置页中的颜色、宽度和 36px 高度。"""

@@ -10,12 +10,14 @@ import os
 from datetime import datetime
 from PyQt6.QtWidgets import (QLabel, QVBoxLayout, QHBoxLayout, QFrame, QPushButton,
                             QTextEdit, QApplication)
-from PyQt6.QtCore import Qt, QTimer, QPoint, QFileInfo
+from PyQt6.QtCore import Qt, QTimer, QPoint, QFileInfo, QSize
 from PyQt6.QtGui import QPixmap, QPainter
 
 from ..toast import toast_floating
 from ..styles import apply_enhanced_image_label_style
 from ..styles.widget_styles import WidgetStyles
+from ..styles.icons import create_vector_icon, create_vector_pixmap
+from ..styles.theme import default_theme
 from utils.app_config import get_app_config
 
 
@@ -82,9 +84,11 @@ class EnhancedImageLabel(QLabel):
         """创建信息按钮"""
         try:
 
-            # 创建圆形信息按钮
-            self.info_button = QPushButton("ℹ️", self)
+            # 创建圆形信息按钮（单色矢量 info 图标）
+            self.info_button = QPushButton("", self)
             self.info_button.setFixedSize(30, 30)
+            self.info_button.setIconSize(QSize(16, 16))
+            self.info_button.setIcon(create_vector_icon("info", default_theme.colors.TEXT_ON_PRIMARY, 16))
 
             # 使用主题样式
             self.info_button.setStyleSheet(WidgetStyles.get_info_button_style())
@@ -519,6 +523,8 @@ class EnhancedImageLabel(QLabel):
                 else:
                     self.update_info_panel()
                     self.info_panel.show()
+                    if hasattr(self, 'info_button') and self.info_button:
+                        self.info_button.raise_()
             else:
                 # 创建新的信息面板
                 self.create_info_panel()
@@ -539,10 +545,24 @@ class EnhancedImageLabel(QLabel):
             layout.setContentsMargins(10, 10, 10, 10)
             layout.setSpacing(2)
 
-            # 标题
-            title_label = QLabel("📷 图片信息")
+            # 标题（单色矢量图标 + 文本）
+            title_row_widget = QFrame()
+            title_row_widget.setStyleSheet("QFrame { background: transparent; border: none; }")
+            title_row = QHBoxLayout(title_row_widget)
+            title_row.setContentsMargins(6, 2, 34, 4)
+            title_row.setSpacing(6)
+
+            title_icon = QLabel()
+            title_icon.setFixedSize(15, 15)
+            title_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            title_icon.setStyleSheet("QLabel { background: transparent; border: none; padding: 0; }")
+            title_icon.setPixmap(create_vector_pixmap("image", default_theme.colors.SUCCESS, 15))
+            title_row.addWidget(title_icon, 0)
+
+            title_label = QLabel("图片信息")
             title_label.setObjectName("info_title")
-            layout.addWidget(title_label)
+            title_row.addWidget(title_label, 1)
+            layout.addWidget(title_row_widget)
 
             # 基本信息标签
             self.info_labels = {}
@@ -560,8 +580,12 @@ class EnhancedImageLabel(QLabel):
                 self.info_labels[key] = label
                 layout.addWidget(label)
 
-            # 更多信息按钮
-            self.more_info_btn = QPushButton("▼ 更多信息")
+            # 更多信息按钮（单色矢量展开箭头）
+            self.more_info_btn = QPushButton("更多信息")
+            self.more_info_btn.setIconSize(QSize(16, 13))
+            self.more_info_btn.setIcon(
+                create_vector_icon("chevron_down", default_theme.colors.TEXT_ON_DARK, 13, right_gap=3)
+            )
             self.more_info_btn.clicked.connect(self.toggle_more_info)
             layout.addWidget(self.more_info_btn)
 
@@ -595,9 +619,11 @@ class EnhancedImageLabel(QLabel):
             # 设置面板位置（右上角）
             self.position_info_panel()
 
-            # 更新信息并显示
+            # 更新信息并显示，保持右上角信息关闭按钮在最顶层清晰可见
             self.update_info_panel()
             self.info_panel.show()
+            if hasattr(self, 'info_button') and self.info_button:
+                self.info_button.raise_()
 
         except Exception as e:
             self.logger.error(f"创建图片信息面板失败: {e}")
@@ -618,11 +644,17 @@ class EnhancedImageLabel(QLabel):
         try:
             if self.detailed_info_widget.isVisible():
                 self.detailed_info_widget.hide()
-                self.more_info_btn.setText("▼ 更多信息")
+                self.more_info_btn.setText("更多信息")
+                self.more_info_btn.setIcon(
+                    create_vector_icon("chevron_down", default_theme.colors.TEXT_ON_DARK, 13, right_gap=3)
+                )
                 self.info_panel.setFixedHeight(self.info_panel.sizeHint().height())
             else:
                 self.detailed_info_widget.show()
-                self.more_info_btn.setText("▲ 收起")
+                self.more_info_btn.setText("收起")
+                self.more_info_btn.setIcon(
+                    create_vector_icon("chevron_up", default_theme.colors.TEXT_ON_DARK, 13, right_gap=3)
+                )
                 self.info_panel.setFixedHeight(self.info_panel.sizeHint().height())
         except Exception as e:
             self.logger.error(f"切换更多信息失败: {e}")
@@ -750,9 +782,11 @@ class EnhancedImageLabel(QLabel):
             self.path_text_edit.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
             path_content_layout.addWidget(self.path_text_edit, 1)  # 占据大部分空间
 
-            # 复制按钮
-            copy_button = QPushButton("📋")
+            # 复制按钮（单色矢量复制图标）
+            copy_button = QPushButton("")
             copy_button.setFixedSize(30, 30)
+            copy_button.setIconSize(QSize(15, 15))
+            copy_button.setIcon(create_vector_icon("copy", default_theme.colors.TEXT_ON_DARK, 15))
             copy_button.setToolTip("复制完整路径到剪贴板")
             copy_button.clicked.connect(self.copy_path_to_clipboard)
             path_content_layout.addWidget(copy_button)
@@ -777,13 +811,13 @@ class EnhancedImageLabel(QLabel):
                     clipboard = QApplication.clipboard()
                     clipboard.setText(path_text)
                     # 显示复制成功提示
-                    toast_floating(self, "📋 路径已复制到剪贴板", 2000)
+                    toast_floating(self, "路径已复制到剪贴板", 2000)
                 else:
-                    toast_floating(self, "❌ 没有路径可复制", 2000)
+                    toast_floating(self, "没有路径可复制", 2000)
 
         except Exception as e:
             self.logger.error(f"复制路径到剪贴板失败: {e}")
-            toast_floating(self, "❌ 复制失败", 2000)
+            toast_floating(self, "复制失败", 2000)
 
     def apply_theme(self):
         """应用主题到图像标签"""
@@ -794,6 +828,7 @@ class EnhancedImageLabel(QLabel):
             # 更新信息按钮样式
             if hasattr(self, 'info_button') and self.info_button:
                 self.info_button.setStyleSheet(WidgetStyles.get_info_button_style())
+                self.info_button.setIcon(create_vector_icon('info', default_theme.colors.TEXT_ON_PRIMARY, 16))
 
             if hasattr(self, 'info_panel') and self.info_panel:
                 self.info_panel.setStyleSheet(WidgetStyles.get_info_panel_style())

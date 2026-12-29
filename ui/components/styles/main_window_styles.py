@@ -5,6 +5,7 @@
 分割器样式等UI容器组件的样式。
 """
 
+from .dialog_styles import DialogStyles
 from .theme import default_theme
 
 
@@ -27,6 +28,7 @@ class MainWindowStyles:
             QSplitter::handle:hover {{
                 background-color: {default_theme.colors.PRIMARY};
             }}
+            {DialogStyles.get_scrollbar_style()}
         """
 
     @staticmethod

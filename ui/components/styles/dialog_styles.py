@@ -258,6 +258,74 @@ class DialogStyles:
         """
 
     @staticmethod
+    def get_scrollbar_style() -> str:
+        """统一明暗主题的圆角滚动条样式（消除 Windows 暗色主题下原生浅白轨道）。"""
+        c = default_theme.colors
+        track = c.BACKGROUND_SECONDARY
+        handle = c.GRAY_400 if default_theme.is_dark else c.GRAY_300
+        handle_hover = c.GRAY_500 if default_theme.is_dark else c.GRAY_400
+        return f"""
+            QScrollBar:vertical {{
+                background: {track};
+                width: 10px;
+                margin: 0px;
+                border: none;
+                border-radius: 5px;
+            }}
+            QScrollBar::handle:vertical {{
+                background: {handle};
+                min-height: 28px;
+                border-radius: 5px;
+                margin: 2px;
+            }}
+            QScrollBar::handle:vertical:hover {{
+                background: {handle_hover};
+            }}
+            QScrollBar::handle:vertical:pressed {{
+                background: {c.PRIMARY};
+            }}
+            QScrollBar::add-line:vertical,
+            QScrollBar::sub-line:vertical {{
+                height: 0px;
+                border: none;
+                background: none;
+            }}
+            QScrollBar::add-page:vertical,
+            QScrollBar::sub-page:vertical {{
+                background: transparent;
+            }}
+            QScrollBar:horizontal {{
+                background: {track};
+                height: 10px;
+                margin: 0px;
+                border: none;
+                border-radius: 5px;
+            }}
+            QScrollBar::handle:horizontal {{
+                background: {handle};
+                min-width: 28px;
+                border-radius: 5px;
+                margin: 2px;
+            }}
+            QScrollBar::handle:horizontal:hover {{
+                background: {handle_hover};
+            }}
+            QScrollBar::handle:horizontal:pressed {{
+                background: {c.PRIMARY};
+            }}
+            QScrollBar::add-line:horizontal,
+            QScrollBar::sub-line:horizontal {{
+                width: 0px;
+                border: none;
+                background: none;
+            }}
+            QScrollBar::add-page:horizontal,
+            QScrollBar::sub-page:horizontal {{
+                background: transparent;
+            }}
+        """
+
+    @staticmethod
     def get_complete_dialog_style() -> str:
         """完整对话框样式 - 包含所有常用控件"""
         return f"""
@@ -265,6 +333,7 @@ class DialogStyles:
             {DialogStyles.get_form_dialog_style()}
             {DialogStyles.get_list_dialog_style()}
             {DialogStyles.get_text_browser_style()}
+            {DialogStyles.get_scrollbar_style()}
             {ButtonStyles.get_dialog_button_style()}
         """
 

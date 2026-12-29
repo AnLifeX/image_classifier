@@ -451,7 +451,9 @@ def test_missing_base_resource_opens_setup_instead_of_entering_mode(
 
     with patch("ui.main_window.is_resource_installed", return_value=False):
         window._update_ai_prediction_mode_button()
-        assert window.ai_prediction_mode_button.text() == "AI · 未就绪"
+        assert window.ai_prediction_mode_button.text() == "未就绪"
+        assert not window.ai_prediction_mode_button.icon().isNull()
+        assert not window.ai_model_button.icon().isNull()
 
         window._on_ai_prediction_button_clicked()
 
