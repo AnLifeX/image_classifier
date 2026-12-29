@@ -7,7 +7,7 @@ from pathlib import Path
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QMessageBox, QTabWidget,
-    QWidget, QCheckBox, QGroupBox, QScrollArea, QComboBox,
+    QWidget, QCheckBox, QFrame, QScrollArea, QComboBox,
     QDoubleSpinBox, QSpinBox, QToolButton, QToolTip
 )
 from PyQt6.QtCore import Qt, QTimer, QEvent, QSize
@@ -55,7 +55,7 @@ class SettingsDialog(QDialog):
 
         # 创建Tab控件
         self.tab_widget = QTabWidget()
-        self.tab_widget.setIconSize(QSize(15, 15))
+        self.tab_widget.setIconSize(QSize(14, 14))
 
         # 基本设置Tab
         basic_tab = self.create_basic_tab()
@@ -90,22 +90,40 @@ class SettingsDialog(QDialog):
         bold: bool = True,
         icon_size: int = 15,
     ) -> QLabel:
-        """在标题行添加统一的单色矢量图标与文本标签，并登记以便主题切换刷新。"""
-        icon_label = QLabel()
-        icon_label.setFixedSize(icon_size, icon_size)
-        icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon_label.setStyleSheet("background: transparent; border: none;")
-        icon_label.setPixmap(
-            create_vector_pixmap(icon_kind, default_theme.colors.TEXT_SECONDARY, icon_size)
-        )
-        self._vector_icon_labels.append((icon_label, icon_kind, icon_size))
-        layout.addWidget(icon_label, 0, Qt.AlignmentFlag.AlignVCenter)
-
+        """在卡片内添加统一的纯排版项标题（层级已由外置分组标题与圆角卡片表达，不再堆砌装饰图标）。"""
+        del icon_kind, icon_size
         title = QLabel(text)
-        weight = "bold" if bold else "normal"
+        weight = "600" if bold else "normal"
         title.setStyleSheet(f"font-size: {font_size}px; font-weight: {weight};")
         layout.addWidget(title, 0, Qt.AlignmentFlag.AlignVCenter)
         return title
+
+    def _create_section_card(self, title: str, *, spacing: int = 14):
+        """创建外置分组标题 + 独立圆角表面卡片（取代传统压线 QGroupBox）。"""
+        section = QWidget()
+        section.setObjectName("settingsSection")
+        outer = QVBoxLayout(section)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(8)
+
+        heading = QLabel(title)
+        heading.setObjectName("settingsSectionTitle")
+        outer.addWidget(heading)
+
+        card = QFrame()
+        card.setObjectName("settingsCard")
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(18, 16, 18, 16)
+        card_layout.setSpacing(spacing)
+        outer.addWidget(card)
+        return section, card_layout
+
+    def _create_card_divider(self) -> QFrame:
+        """创建卡片内部的极淡水平分割线，用于区分同组多行设置。"""
+        divider = QFrame()
+        divider.setObjectName("settingsDivider")
+        divider.setFixedHeight(1)
+        return divider
 
     def _add_info_button(self, layout, text: str) -> QToolButton:
         """在功能项旁添加可悬浮、可点击的简短说明入口。"""
@@ -126,18 +144,15 @@ class SettingsDialog(QDialog):
         layout.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
         return button
 
-    def create_appearance_section(self) -> QGroupBox:
+    def create_appearance_section(self) -> QWidget:
         """创建外观设置区域"""
-
-        group = QGroupBox("外观设置")
-        layout = QVBoxLayout(group)
-        layout.setContentsMargins(15, 15, 15, 15)
-        layout.setSpacing(15)
+        group, layout = self._create_section_card("外观设置", spacing=14)
 
         # 主题设置
         theme_group = QWidget()
         theme_layout = QVBoxLayout(theme_group)
-        theme_layout.setSpacing(8)
+        theme_layout.setContentsMargins(0, 0, 0, 0)
+        theme_layout.setSpacing(10)
 
         theme_title_layout = QHBoxLayout()
         theme_title_layout.setSpacing(6)
@@ -205,17 +220,15 @@ class SettingsDialog(QDialog):
         layout.addStretch()
         return group
 
-    def create_tutorial_section(self) -> QGroupBox:
+    def create_tutorial_section(self) -> QWidget:
         """创建教程设置区域"""
         c = default_theme.colors
-        group = QGroupBox("教程设置")
-        layout = QVBoxLayout(group)
-        layout.setContentsMargins(15, 15, 15, 15)
-        layout.setSpacing(20)
+        group, layout = self._create_section_card("教程设置", spacing=12)
 
         # 教程状态
         status_group = QWidget()
         status_layout = QVBoxLayout(status_group)
+        status_layout.setContentsMargins(0, 0, 0, 0)
         status_layout.setSpacing(10)
 
         # 标题
@@ -293,8 +306,8 @@ class SettingsDialog(QDialog):
         scroll_content = QWidget()
         scroll_content.setObjectName("scrollContent")
         content_layout = QVBoxLayout(scroll_content)
-        content_layout.setSpacing(20)
-        content_layout.setContentsMargins(0, 0, 10, 0)
+        content_layout.setSpacing(16)
+        content_layout.setContentsMargins(16, 14, 16, 16)
 
         # 添加各个设置组
         content_layout.addWidget(self.create_appearance_section())
@@ -325,8 +338,8 @@ class SettingsDialog(QDialog):
         scroll_content = QWidget()
         scroll_content.setObjectName("scrollContent")
         content_layout = QVBoxLayout(scroll_content)
-        content_layout.setSpacing(20)
-        content_layout.setContentsMargins(0, 0, 10, 0)
+        content_layout.setSpacing(16)
+        content_layout.setContentsMargins(16, 14, 16, 16)
 
         # 添加各个设置组
         content_layout.addWidget(self.create_log_toast_section())
@@ -343,17 +356,15 @@ class SettingsDialog(QDialog):
 
         return tab
 
-    def create_log_toast_section(self) -> QGroupBox:
+    def create_log_toast_section(self) -> QWidget:
         """创建日志和Toast级别设置区域"""
-        group = QGroupBox("日志与提示")
-        layout = QVBoxLayout(group)
-        layout.setContentsMargins(15, 15, 15, 15)
-        layout.setSpacing(20)
+        group, layout = self._create_section_card("日志与提示", spacing=14)
 
         # 日志级别设置
         log_group = QWidget()
         log_layout = QVBoxLayout(log_group)
-        log_layout.setSpacing(10)
+        log_layout.setContentsMargins(0, 0, 0, 0)
+        log_layout.setSpacing(8)
 
         # 标题和下拉框（横向布局）
         log_header = QWidget()
@@ -389,11 +400,13 @@ class SettingsDialog(QDialog):
 
         log_layout.addWidget(log_header)
         layout.addWidget(log_group)
+        layout.addWidget(self._create_card_divider())
 
         # Toast级别设置
         toast_group = QWidget()
         toast_layout = QVBoxLayout(toast_group)
-        toast_layout.setSpacing(10)
+        toast_layout.setContentsMargins(0, 0, 0, 0)
+        toast_layout.setSpacing(8)
 
         # 标题和滑动分段控件（横向布局）
         toast_header = QWidget()
@@ -431,12 +444,9 @@ class SettingsDialog(QDialog):
 
         return group
 
-    def create_advanced_update_section(self) -> QGroupBox:
+    def create_advanced_update_section(self) -> QWidget:
         """创建更新代理设置区域。"""
-        group = QGroupBox("更新代理")
-        layout = QVBoxLayout(group)
-        layout.setContentsMargins(15, 15, 15, 15)
-        layout.setSpacing(10)
+        group, layout = self._create_section_card("更新代理", spacing=10)
 
         proxy_header = QHBoxLayout()
         proxy_header.setSpacing(6)
@@ -465,17 +475,14 @@ class SettingsDialog(QDialog):
         layout.addLayout(input_row)
         return group
 
-    def create_smb_section(self) -> QGroupBox:
-        """创建SMB缓存设置区域"""
-
-        group = QGroupBox("网络缓存")
-        layout = QVBoxLayout(group)
-        layout.setContentsMargins(15, 15, 15, 15)
-        layout.setSpacing(20)
+    def create_smb_section(self) -> QWidget:
+        """创建网络缓存、浏览与配置信息区域"""
+        group, layout = self._create_section_card("网络缓存与高级行为", spacing=16)
 
         # SMB缓存管理
         smb_group = QWidget()
         smb_layout = QVBoxLayout(smb_group)
+        smb_layout.setContentsMargins(0, 0, 0, 0)
         smb_layout.setSpacing(10)
 
         # 标题和按钮（横向布局）
@@ -530,10 +537,12 @@ class SettingsDialog(QDialog):
         self._update_cache_size_display()
 
         layout.addWidget(smb_group)
+        layout.addWidget(self._create_card_divider())
 
         # 缓存预热设置（优化8）
         warmup_group = QWidget()
         warmup_layout = QVBoxLayout(warmup_group)
+        warmup_layout.setContentsMargins(0, 0, 0, 0)
         warmup_layout.setSpacing(10)
 
         # 标题和开关（横向布局）
@@ -614,10 +623,12 @@ class SettingsDialog(QDialog):
         warmup_layout.addWidget(warmup_count_widget)
 
         layout.addWidget(warmup_group)
+        layout.addWidget(self._create_card_divider())
 
         # 循环翻页设置
         loop_group = QWidget()
         loop_layout = QVBoxLayout(loop_group)
+        loop_layout.setContentsMargins(0, 0, 0, 0)
         loop_layout.setSpacing(10)
 
         # 标题
@@ -659,11 +670,13 @@ class SettingsDialog(QDialog):
         loop_layout.addWidget(loop_controls_widget)
 
         layout.addWidget(loop_group)
+        layout.addWidget(self._create_card_divider())
 
         # 配置文件信息
         info_group = QWidget()
         info_layout = QVBoxLayout(info_group)
-        info_layout.setSpacing(10)
+        info_layout.setContentsMargins(0, 0, 0, 0)
+        info_layout.setSpacing(8)
 
         info_title_layout = QHBoxLayout()
         info_title_layout.setSpacing(6)
@@ -684,12 +697,9 @@ class SettingsDialog(QDialog):
         layout.addStretch()
         return group
 
-    def create_window_section(self) -> QGroupBox:
+    def create_window_section(self) -> QWidget:
         """创建窗口行为设置区域"""
-        group = QGroupBox("窗口")
-        layout = QVBoxLayout(group)
-        layout.setContentsMargins(15, 15, 15, 15)
-        layout.setSpacing(12)
+        group, layout = self._create_section_card("窗口", spacing=12)
 
         # 记住窗口位置开关
         geo_widget = QWidget()
@@ -723,14 +733,10 @@ class SettingsDialog(QDialog):
             self.app_config.window_geometry = None
         toast_success(self, f"记住窗口位置已{'启用' if checked else '禁用'}")
 
-    def create_preview_section(self) -> QGroupBox:
+    def create_preview_section(self) -> QWidget:
         """创建图像预览设置区域"""
         c = default_theme.colors  # 主题颜色变量
-
-        group = QGroupBox("图像预览设置")
-        layout = QVBoxLayout(group)
-        layout.setContentsMargins(15, 15, 15, 15)
-        layout.setSpacing(15)
+        group, layout = self._create_section_card("图像预览设置", spacing=14)
 
         # 标题行：左边是缩放范围标题，右边是全局应用开关
         header_layout = QHBoxLayout()
@@ -1272,8 +1278,9 @@ class SettingsDialog(QDialog):
             toast_success(self, "已恢复默认设置")
 
     def _apply_theme(self):
-        """应用主题样式"""
+        """应用主题样式（通过画布底色与圆角卡片表面建立现代层级，不再依赖压线边框）"""
         c = default_theme.colors
+        canvas_bg = c.BACKGROUND_PRIMARY if default_theme.is_dark else c.BACKGROUND_SECONDARY
 
         self.setStyleSheet(f"""
             QDialog {{
@@ -1282,29 +1289,36 @@ class SettingsDialog(QDialog):
             }}
             QLabel {{
                 color: {c.TEXT_PRIMARY};
+                background: transparent;
             }}
             QTabWidget::pane {{
-                border: 1px solid {c.BORDER_MEDIUM};
-                border-radius: 4px;
-                background-color: {c.BACKGROUND_CARD};
+                border: 1px solid {c.BORDER_LIGHT};
+                border-radius: 8px;
+                border-top-left-radius: 0px;
+                background-color: {canvas_bg};
+                top: -1px;
             }}
             QTabBar::tab {{
-                background-color: {c.BACKGROUND_SECONDARY};
+                background-color: transparent;
                 color: {c.TEXT_SECONDARY};
-                padding: 8px 16px;
-                border: 1px solid {c.BORDER_LIGHT};
-                border-bottom: none;
-                border-top-left-radius: 4px;
-                border-top-right-radius: 4px;
-                margin-right: 2px;
+                padding: 7px 14px;
+                border: 1px solid transparent;
+                border-bottom: 1px solid {c.BORDER_LIGHT};
+                border-top-left-radius: 6px;
+                border-top-right-radius: 6px;
+                margin-right: 0px;
+                font-weight: 500;
             }}
             QTabBar::tab:selected {{
-                background-color: {c.BACKGROUND_CARD};
+                background-color: {canvas_bg};
                 color: {c.TEXT_PRIMARY};
+                border: 1px solid {c.BORDER_LIGHT};
                 border-bottom: 2px solid {c.PRIMARY};
+                font-weight: 600;
             }}
-            QTabBar::tab:hover {{
+            QTabBar::tab:hover:!selected {{
                 background-color: {c.BACKGROUND_HOVER};
+                color: {c.TEXT_PRIMARY};
             }}
             {ButtonStyles.get_dialog_button_style()}
             QLineEdit {{
@@ -1346,31 +1360,34 @@ class SettingsDialog(QDialog):
                 background-color: {c.PRIMARY};
                 border-color: {c.PRIMARY};
             }}
-            QGroupBox {{
-                color: {c.TEXT_PRIMARY};
-                border: 1px solid {c.BORDER_MEDIUM};
-                border-radius: 6px;
-                margin-top: 12px;
-                font-weight: bold;
-                padding-top: 8px;
-                background-color: {c.BACKGROUND_CARD};
+            QWidget#settingsSection {{
+                background: transparent;
             }}
-            QGroupBox::title {{
-                color: {c.TEXT_PRIMARY};
-                subcontrol-origin: margin;
-                subcontrol-position: top left;
-                padding: 0 8px;
+            QLabel#settingsSectionTitle {{
+                color: {c.TEXT_SECONDARY};
+                font-size: 12px;
+                font-weight: 600;
+                padding-left: 4px;
+                background: transparent;
+            }}
+            QFrame#settingsCard {{
                 background-color: {c.BACKGROUND_CARD};
+                border: 1px solid {c.BORDER_LIGHT};
+                border-radius: 10px;
+            }}
+            QFrame#settingsDivider {{
+                background-color: {c.BORDER_LIGHT};
+                border: none;
             }}
             QScrollArea {{
-                background-color: {c.BACKGROUND_CARD};
+                background-color: {canvas_bg};
                 border: none;
             }}
             QWidget#scrollContent {{
-                background-color: {c.BACKGROUND_CARD};
+                background-color: {canvas_bg};
             }}
             QTabWidget > QWidget {{
-                background-color: {c.BACKGROUND_CARD};
+                background-color: {canvas_bg};
             }}
             QScrollBar:vertical {{
                 background-color: {c.BACKGROUND_SECONDARY};
@@ -1513,8 +1530,8 @@ class SettingsDialog(QDialog):
         c = default_theme.colors
         if hasattr(self, "tab_widget") and self.tab_widget is not None:
             if self.tab_widget.count() >= 2:
-                self.tab_widget.setTabIcon(0, create_vector_icon("settings", c.TEXT_PRIMARY, 15))
-                self.tab_widget.setTabIcon(1, create_vector_icon("sliders", c.TEXT_PRIMARY, 15))
+                self.tab_widget.setTabIcon(0, create_vector_icon("settings", c.TEXT_PRIMARY, 14))
+                self.tab_widget.setTabIcon(1, create_vector_icon("sliders", c.TEXT_PRIMARY, 14))
         for attr in ("theme_combo", "log_level_combo", "toast_level_combo"):
             ctrl = getattr(self, attr, None)
             if ctrl is not None and hasattr(ctrl, "refresh_theme"):
@@ -1577,8 +1594,13 @@ class SettingsDialog(QDialog):
 
         # 处理所有QLabel
         for label in all_labels:
-            # 跳过特殊的状态标签（它有自己的颜色处理）
-            if label.objectName() in ("tutorialStatusLabel", "cacheDirLabel", "cacheSizeLabel"):
+            # 跳过特殊的状态标签与卡片外分组标题（各自维护独立次要/语义色）
+            if label.objectName() in (
+                "tutorialStatusLabel",
+                "cacheDirLabel",
+                "cacheSizeLabel",
+                "settingsSectionTitle",
+            ):
                 continue
 
             current_style = label.styleSheet()
