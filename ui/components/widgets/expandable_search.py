@@ -4,8 +4,9 @@
 基于Gemini和Codex的review建议优化
 """
 from PyQt6.QtWidgets import QWidget, QHBoxLayout, QLineEdit, QToolButton
-from PyQt6.QtCore import Qt, pyqtSignal, QPropertyAnimation, QEasingCurve, QEvent
+from PyQt6.QtCore import Qt, pyqtSignal, QPropertyAnimation, QEasingCurve, QEvent, QSize
 
+from ..styles.icons import create_vector_icon
 from ..styles.theme import default_theme
 
 
@@ -55,9 +56,10 @@ class ExpandableSearch(QWidget):
 
         # 2. 搜索按钮/图标（固定位置）
         self.search_btn = QToolButton()
-        self.search_btn.setText("🔍")
+        self.search_btn.setText("")
+        self.search_btn.setIconSize(QSize(15, 15))
         self.search_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.search_btn.setToolTip("搜索图片文件名\n输入关键字后按 Enter 确认")
+        self.search_btn.setToolTip("搜索图片文件名 (Ctrl+K)\n输入关键字后按 Enter 确认")
         self.search_btn.setFixedSize(self.CONTROL_SIZE, self.CONTROL_SIZE)
         self._apply_button_style()
         self.search_btn.clicked.connect(self._toggle_search)
@@ -95,6 +97,7 @@ class ExpandableSearch(QWidget):
     def _apply_button_style(self):
         """应用搜索按钮样式"""
         c = default_theme.colors
+        self.search_btn.setIcon(create_vector_icon("search", c.TEXT_PRIMARY, 15))
         self.search_btn.setStyleSheet(f"""
             QToolButton {{
                 border: 1px solid {c.BORDER_MEDIUM};

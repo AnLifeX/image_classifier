@@ -7,11 +7,12 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QScrollArea,
     QLabel, QPushButton, QButtonGroup, QMenu
 )
-from PyQt6.QtCore import pyqtSignal, Qt, QPoint
+from PyQt6.QtCore import pyqtSignal, Qt, QPoint, QSize
 from PyQt6.QtGui import QIcon, QPixmap, QPainter, QAction
 
 from ...components.widgets.category_button import CategoryButton
 from ...components.styles import WidgetStyles
+from ...components.styles.icons import create_vector_icon, create_vector_pixmap
 from ...components.styles.theme import default_theme
 from ...components.dialog_utils import style_icon_button
 
@@ -60,6 +61,7 @@ class CategoryPanel(QWidget):
         self.sort_button = None
         self.sort_direction_button = None
         self.add_button = None
+        self.category_title_icon_label = None
         self.category_title_label = None
 
         self._init_ui()
@@ -73,6 +75,7 @@ class CategoryPanel(QWidget):
 
         # 创建标题栏和工具栏
         self._create_header(main_layout)
+
 
         # 创建类别按钮滚动区域
         self.category_scroll = QScrollArea()
@@ -99,40 +102,48 @@ class CategoryPanel(QWidget):
         category_title_layout.setSpacing(8)
         category_title_layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
 
-        # 标题
-        self.category_title_label = QLabel("🏷️ 分类类别")
+        # 标题（单色矢量标签图标 + 文本）
+        self.category_title_icon_label = QLabel()
+        self.category_title_icon_label.setFixedSize(16, 16)
+        self.category_title_icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        category_title_layout.addWidget(self.category_title_icon_label)
+
+        self.category_title_label = QLabel("分类类别")
         category_title_layout.addWidget(self.category_title_label)
         category_title_layout.addStretch()
 
         # 排序方向按钮
         self.sort_direction_button = self._create_toolbar_button(
-            '↑' if self.config.sort_ascending else '↓',
+            '',
             'sort_direction_button',
             '',
             self._on_sort_direction_clicked,
             size=(32, 32)
         )
+        self.sort_direction_button.setIconSize(QSize(15, 15))
         style_icon_button(self.sort_direction_button)
         category_title_layout.addWidget(self.sort_direction_button)
         self._update_direction_button_tooltip()
 
         # 排序按钮
         self.sort_button = self._create_toolbar_button(
-            '▼', 'sort_button',
+            '', 'sort_button',
             '类别排序方式',
             self._show_sort_menu,
             size=(32, 32)
         )
+        self.sort_button.setIconSize(QSize(15, 15))
         style_icon_button(self.sort_button)
         category_title_layout.addWidget(self.sort_button)
 
         # 添加类别按钮
         self.add_button = self._create_toolbar_button(
-            '+', 'add_category_button',
-            '批量添加分类类别',
+            '', 'add_category_button',
+            '批量添加分类类别 (Ctrl+N)',
             self._on_add_clicked,
             size=(32, 32)
         )
+        self.add_button.setIconSize(QSize(15, 15))
         style_icon_button(self.add_button)
         category_title_layout.addWidget(self.add_button)
 
@@ -150,6 +161,7 @@ class CategoryPanel(QWidget):
         return btn
 
     # ========== Public API ==========
+
 
     def update_data(self, categories: List[str], counts: Dict[str, int],
                    current_index: int, categories_dict: Dict = None,
@@ -308,7 +320,10 @@ class CategoryPanel(QWidget):
 
     def update_sort_direction_button(self, ascending: bool):
         """更新排序方向按钮"""
-        self.sort_direction_button.setText('↑' if ascending else '↓')
+        c = default_theme.colors
+        icon_name = "sort_asc" if ascending else "sort_desc"
+        self.sort_direction_button.setText("")
+        self.sort_direction_button.setIcon(create_vector_icon(icon_name, c.TEXT_PRIMARY, 15))
         self._update_direction_button_tooltip()
 
     # ========== Internal Logic ==========
@@ -555,6 +570,10 @@ class CategoryPanel(QWidget):
                 }}
             """)
 
+        if self.category_title_icon_label:
+            self.category_title_icon_label.setPixmap(create_vector_pixmap("tag", c.PRIMARY, 16))
+            self.category_title_icon_label.setStyleSheet("background: transparent; border: none;")
+
         if self.category_title_label:
             self.category_title_label.setStyleSheet(f"""
                 QLabel {{
@@ -573,6 +592,14 @@ class CategoryPanel(QWidget):
         ):
             if button:
                 style_icon_button(button)
+
+        if self.sort_direction_button:
+            icon_name = "sort_asc" if getattr(self.config, "sort_ascending", True) else "sort_desc"
+            self.sort_direction_button.setIcon(create_vector_icon(icon_name, c.TEXT_PRIMARY, 15))
+        if self.sort_button:
+            self.sort_button.setIcon(create_vector_icon("sort_lines", c.TEXT_PRIMARY, 15))
+        if self.add_button:
+            self.add_button.setIcon(create_vector_icon("plus", c.TEXT_PRIMARY, 15))
 
         # 列表使用中性边框，交互强调色统一为主色。
         if self.category_scroll:

@@ -39,6 +39,8 @@ from .components.dialog_utils import (
     style_icon_button,
 )
 from .components.styles import ToolbarStyles, MainWindowStyles, WidgetStyles
+from .components.styles.icons import create_vector_icon, create_vector_pixmap
+from .components.styles.toolbar_styles import create_toolbar_vector_icon
 from .components.styles.theme import default_theme
 from .components.tutorial import TutorialManager
 from .dialogs import (CategoryShortcutDialog, AddCategoriesDialog,
@@ -318,6 +320,7 @@ class ImageClassifier(QMainWindow):
             self._file_ops_manager.file_moved.connect(self.on_file_moved)
             self._file_ops_manager.file_removed.connect(self.on_file_removed)
             self._file_ops_manager.file_restored.connect(self.on_file_restored)
+            self._file_ops_manager.operation_undone.connect(self.on_operation_undone)
             self._file_ops_manager.mode_changed.connect(self.on_mode_changed)
             self._file_ops_manager.operation_failed.connect(self.on_operation_failed)
 
@@ -767,6 +770,7 @@ class ImageClassifier(QMainWindow):
 
     def display_image(self, image_data, path: Path) -> None:
         """显示图片"""
+        self._set_preview_empty_state(False)
         if hasattr(self, 'image_label'):
             if isinstance(image_data, QPixmap):
                 self.image_label.set_image(image_data)
@@ -816,6 +820,7 @@ class ImageClassifier(QMainWindow):
             self.setWindowTitle(f"图像分类工具 v{self.version}")
             # 普通窗口状态下也要完整容纳核心操作区。
             self.setMinimumSize(1024, 600)
+            self.setAcceptDrops(True)
             self._start_maximized = False
 
             # 尝试恢复上次保存的窗口位置和大小
@@ -875,6 +880,15 @@ class ImageClassifier(QMainWindow):
 
             # 连接ImageViewPanel信号
             self.image_view_panel.remove_requested.connect(self.move_to_remove)
+            self.image_view_panel.open_directory_requested.connect(self.open_directory)
+            self.image_view_panel.reopen_last_directory_requested.connect(
+                self._on_folder_dropped
+            )
+            self.image_view_panel.remove_recent_directory_requested.connect(
+                self._on_remove_recent_directory
+            )
+            self.image_view_panel.folder_dropped.connect(self._on_folder_dropped)
+            self._refresh_empty_state_recent_dirs(visible=True)
 
             # 获取image_label引用（保持向后兼容）
             self.image_label = self.image_view_panel.get_image_label()
@@ -952,8 +966,13 @@ class ImageClassifier(QMainWindow):
         list_title_layout.setSpacing(8)
         list_title_layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
 
-        # 图片列表标题
-        self.image_list_title_label = QLabel("📂 图片列表")
+        # 图片列表标题（单色矢量文件夹图标 + 文本）
+        self.image_list_title_icon_label = QLabel()
+        self.image_list_title_icon_label.setFixedSize(16, 16)
+        self.image_list_title_icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        list_title_layout.addWidget(self.image_list_title_icon_label)
+
+        self.image_list_title_label = QLabel("图片列表")
         list_title_layout.addWidget(self.image_list_title_label)
 
         # 添加弹性空间，推送右侧按钮到最右边
@@ -981,11 +1000,12 @@ class ImageClassifier(QMainWindow):
         self.image_search_widget.search_cleared.connect(self._on_image_search_cleared)
         list_title_layout.addWidget(self.image_search_widget)
 
-        # 筛选按钮 - 筛选图片显示条件
-        self.filter_button = self.create_toolbar_button('▼', 'filter_button',
+        # 筛选按钮 - 筛选图片显示条件（单色矢量漏斗图标）
+        self.filter_button = self.create_toolbar_button('', 'filter_button',
                                                        '筛选图片显示条件',
                                                        self.show_filter_menu,
-                                                       size=(32, 32))
+                                                       size=(32, 32),
+                                                       icon_kind='filter')
         # 初始化过滤器状态（默认全部显示）
         self.filter_unclassified = True
         self.filter_classified = True
@@ -995,13 +1015,14 @@ class ImageClassifier(QMainWindow):
         style_icon_button(self.filter_button)
         list_title_layout.addWidget(self.filter_button)
 
-        # 文件夹图标按钮 - 打开目录功能
+        # 文件夹图标按钮 - 打开目录功能（单色矢量文件夹图标）
         self.folder_button = self.create_toolbar_button(
-            '📁',
+            '',
             'folder_button',
-            '选择包含图片的目录',
+            '选择包含图片的目录 (Ctrl+O)',
             self.open_directory,
             size=(32, 32),
+            icon_kind='folder',
         )
         style_icon_button(self.folder_button)
         list_title_layout.addWidget(self.folder_button)
@@ -1038,19 +1059,9 @@ class ImageClassifier(QMainWindow):
         layout.addWidget(self.image_list, 1)  # 设置拉伸权重1
 
     def create_toolbar_button(self, text: str, object_name: str, tooltip: str,
-                             click_handler=None, size=(32, 32)) -> QPushButton:
-        """创建标准化的工具栏按钮
-
-        Args:
-            text: 按钮显示文本/图标
-            object_name: 按钮对象名称（用于样式）
-            tooltip: 提示文本
-            click_handler: 点击事件处理函数（可选）
-            size: 按钮尺寸，默认(32, 32)
-
-        Returns:
-            QPushButton: 配置好的按钮实例
-        """
+                             click_handler=None, size=(32, 32),
+                             icon_kind: Optional[str] = None) -> QPushButton:
+        """创建标准化的工具栏按钮（优先使用高分屏单色线框矢量图标）"""
         button = QPushButton()
         button.setText(text)
         button.setObjectName(object_name)
@@ -1059,6 +1070,10 @@ class ImageClassifier(QMainWindow):
 
         # 应用统一样式 - 使用新的样式系统
         style_icon_button(button)
+
+        if icon_kind:
+            button.setIconSize(QSize(15, 15))
+            button.setIcon(create_vector_icon(icon_kind, default_theme.colors.TEXT_PRIMARY, 15))
 
         # 绑定点击事件
         if click_handler:
@@ -1076,25 +1091,43 @@ class ImageClassifier(QMainWindow):
         self.toolbar.setStyleSheet(ToolbarStyles.get_main_toolbar_style())
         self.addToolBar(self.toolbar)
         
-        # 打开目录
-        open_action = QAction('📁 打开目录', self)
-        open_action.triggered.connect(self.open_directory)
-        open_action.setToolTip('选择包含图片的目录')
-        self.toolbar.addAction(open_action)
-        # 获取toolbar中对应的widget并设置objectName
-        self.open_directory_toolbar_button = self.toolbar.widgetForAction(open_action)
+        # 工具栏左侧主次操作：仅「打开目录」使用主色强调，「添加类别」采用中性次按钮，
+        # 搭配高分屏单色线框矢量图标（取代彩色系统 Emoji），保持桌面工具栏主次清晰。
+        self.toolbar.setIconSize(QSize(19, 15))
+
+        # 打开目录（主操作 Primary）
+        self.open_directory_action = QAction('打开目录', self)
+        self.open_directory_action.triggered.connect(self.open_directory)
+        self.open_directory_action.setToolTip('选择包含图片的目录 (Ctrl+O)')
+        self.toolbar.addAction(self.open_directory_action)
+        self.open_directory_toolbar_button = self.toolbar.widgetForAction(
+            self.open_directory_action
+        )
         if self.open_directory_toolbar_button:
             self.open_directory_toolbar_button.setObjectName('open_directory_toolbar_button')
+            self.open_directory_toolbar_button.setProperty('uiRole', 'primary')
+            self.open_directory_toolbar_button.setToolButtonStyle(
+                Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+            )
+            self.open_directory_toolbar_button.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        # 添加类别
-        add_category_action = QAction('➕ 添加类别', self)
-        add_category_action.triggered.connect(self.show_add_category_dialog)
-        add_category_action.setToolTip('批量添加分类类别')
-        self.toolbar.addAction(add_category_action)
-        # 获取toolbar中对应的widget并设置objectName
-        self.add_category_toolbar_button = self.toolbar.widgetForAction(add_category_action)
+        # 添加类别（次操作 Secondary）
+        self.add_category_action = QAction('添加类别', self)
+        self.add_category_action.triggered.connect(self.show_add_category_dialog)
+        self.add_category_action.setToolTip('批量添加分类类别 (Ctrl+N)')
+        self.toolbar.addAction(self.add_category_action)
+        self.add_category_toolbar_button = self.toolbar.widgetForAction(
+            self.add_category_action
+        )
         if self.add_category_toolbar_button:
             self.add_category_toolbar_button.setObjectName('add_category_toolbar_button')
+            self.add_category_toolbar_button.setProperty('uiRole', 'secondary')
+            self.add_category_toolbar_button.setToolButtonStyle(
+                Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+            )
+            self.add_category_toolbar_button.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        self._refresh_primary_toolbar_icons()
 
         # 添加弹性空间 - 推送右侧按钮到最右边
         spacer = QWidget()
@@ -1109,10 +1142,11 @@ class ImageClassifier(QMainWindow):
 
         self.toolbar.addSeparator()
 
-        # 刷新按钮 - 使用统一样式
-        self.refresh_button = self.create_toolbar_button('↻', 'refresh_button',
+        # 刷新按钮 - 单色矢量刷新图标
+        self.refresh_button = self.create_toolbar_button('', 'refresh_button',
                                                    '刷新类别目录，同步外部变化 (F5)',
-                                                   self.refresh_categories)
+                                                   self.refresh_categories,
+                                                   icon_kind='refresh')
         self.toolbar.addWidget(self.refresh_button)
 
         # 从应用配置中读取主题设置
@@ -1125,12 +1159,13 @@ class ImageClassifier(QMainWindow):
             self.logger.warning(f"加载主题配置失败，使用默认: {e}")
         default_theme.set_theme(current_theme)
 
-        # 主题切换按钮 - 使用简洁线条图标
-        theme_icon = '☾' if current_theme == "light" else '☼'  # ☾ 月亮(暗色) ☼ 太阳(亮色)
+        # 主题切换按钮 - 单色矢量月亮/太阳图标
+        theme_icon_kind = 'moon' if current_theme == "light" else 'sun'
         theme_tooltip = '切换到暗色主题' if current_theme == "light" else '切换到亮色主题'
-        self.theme_button = self.create_toolbar_button(theme_icon, 'theme_button',
+        self.theme_button = self.create_toolbar_button('', 'theme_button',
                                                       theme_tooltip,
-                                                      self.toggle_theme)
+                                                      self.toggle_theme,
+                                                      icon_kind=theme_icon_kind)
         self.toolbar.addWidget(self.theme_button)
 
         # 安装事件过滤器，使禁用的按钮也能响应点击
@@ -1147,42 +1182,95 @@ class ImageClassifier(QMainWindow):
         except Exception as e:
             self.logger.warning(f"设置主题按钮状态失败: {e}")
 
-        # 设置按钮 - 使用齿轮图标
-        self.settings_button = self.create_toolbar_button('⚙', 'settings_button',
-                                                     '打开设置',
-                                                     self.show_settings_dialog)
+        # 设置按钮 - 单色矢量齿轮图标
+        self.settings_button = self.create_toolbar_button('', 'settings_button',
+                                                     '打开设置 (Ctrl+,)',
+                                                     self.show_settings_dialog,
+                                                     icon_kind='settings')
         self.toolbar.addWidget(self.settings_button)
 
-        # 帮助按钮 - 使用统一样式
-        self.help_button = self.create_toolbar_button('?', 'help_button',
-                                                '查看使用指南和快捷键',
-                                                self.show_help_dialog)
+        # 帮助按钮 - 单色矢量问号圆环图标
+        self.help_button = self.create_toolbar_button('', 'help_button',
+                                                '查看使用指南和快捷键 (F1)',
+                                                self.show_help_dialog,
+                                                icon_kind='help')
         self.toolbar.addWidget(self.help_button)
 
         self.toolbar.addSeparator()
 
         # 侧栏折叠按钮
-        self._sidebar_toggle_btn = self.create_toolbar_button('»', 'sidebar_toggle_button',
+        self._sidebar_toggle_btn = self.create_toolbar_button('', 'sidebar_toggle_button',
                                                               '收起侧栏 (Ctrl+B)',
-                                                              self._toggle_sidebar)
+                                                              self._toggle_sidebar,
+                                                              icon_kind='sidebar_collapse')
         self.toolbar.addWidget(self._sidebar_toggle_btn)
 
         # 工具栏折叠按钮
-        self._toolbar_collapse_btn = self.create_toolbar_button('△', 'toolbar_collapse_button',
+        self._toolbar_collapse_btn = self.create_toolbar_button('', 'toolbar_collapse_button',
                                                                 '收起工具栏 (Ctrl+T)',
-                                                                self._toggle_toolbar)
+                                                                self._toggle_toolbar,
+                                                                icon_kind='chevron_up')
         self.toolbar.addWidget(self._toolbar_collapse_btn)
     
+    def _refresh_primary_toolbar_icons(self):
+        """按当前主题刷新工具栏左侧按钮的单色矢量图标与按钮样式。"""
+        c = default_theme.colors
+        if hasattr(self, 'open_directory_action') and self.open_directory_action:
+            self.open_directory_action.setIcon(
+                create_toolbar_vector_icon('folder', c.TEXT_ON_PRIMARY, 15)
+            )
+        if hasattr(self, 'add_category_action') and self.add_category_action:
+            self.add_category_action.setIcon(
+                create_toolbar_vector_icon('plus', c.TEXT_PRIMARY, 15)
+            )
+        for btn_attr in ('open_directory_toolbar_button', 'add_category_toolbar_button'):
+            btn = getattr(self, btn_attr, None)
+            if btn is not None and btn.style() is not None:
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
+                btn.update()
+
+    def _focus_image_search(self):
+        """快捷键 Ctrl+K：展开并聚焦右侧图片搜索输入框。"""
+        if hasattr(self, 'right_widget') and not self.right_widget.isVisible():
+            self._toggle_sidebar()
+        widget = getattr(self, 'image_search_widget', None)
+        if widget is None:
+            return
+        if not widget.is_expanded:
+            widget.expand()
+        widget.search_input.setFocus()
+        widget.search_input.selectAll()
+
     def create_mode_button(self, toolbar):
-        """创建图标化的模式选择按钮 - 直接点击切换"""
-        # 使用统一样式创建按钮
-        self.mode_button = self.create_toolbar_button('⧉', 'mode_button',
-                                                     '复制模式 - 点击切换到移动模式',
-                                                     lambda: self.set_mode(not self.is_copy_mode))
+        """创建图文并排的操作模式切换按钮（复制/移动），直接点击切换"""
+        self.mode_button = QPushButton()
+        self.mode_button.setObjectName('mode_button')
+        self.mode_button.clicked.connect(
+            lambda: self.set_mode(not self.is_copy_mode)
+        )
 
         # 添加到工具栏
         toolbar.addWidget(self.mode_button)
         self._set_mode_direct(self.is_copy_mode)
+
+    def _update_mode_button_visual(self):
+        """刷新复制/移动模式按钮的矢量图标、文字与语义色（移动模式使用警示色）"""
+        button = getattr(self, 'mode_button', None)
+        if button is None:
+            return
+        c = default_theme.colors
+        button.setIconSize(QSize(18, 14))
+        if self.is_copy_mode:
+            button.setText('复制')
+            button.setIcon(create_vector_icon('copy', c.TEXT_PRIMARY, 14, right_gap=4))
+            button.setToolTip('复制模式：保留原图并复制副本到类别目录（点击切换到移动模式）')
+            style_button(button, 'secondary', 'compact', min_width=0)
+        else:
+            button.setText('移动')
+            button.setIcon(create_vector_icon('scissors', c.TEXT_ON_PRIMARY, 14, right_gap=4))
+            button.setToolTip('移动模式：直接移动原图到类别目录（点击切换到复制模式）')
+            style_button(button, 'danger', 'compact', min_width=0)
     
     def create_status_bar(self):
         """创建状态栏"""
@@ -1244,11 +1332,17 @@ class ImageClassifier(QMainWindow):
                 Qt.Key.Key_Down: self.next_category,
                 Qt.Key.Key_Return: self.confirm_category,
                 Qt.Key.Key_Delete: self.move_to_remove,
+                Qt.Key.Key_F1: self.show_help_dialog,
                 Qt.Key.Key_F5: self.refresh_categories,
             }
 
-            # 设置组合快捷键（用于图像控制）
+            # 设置组合快捷键（用于图像控制、撤销、类别管理、搜索与面板切换）
             combo_shortcuts = {
+                'Ctrl+Z': self.undo_last_operation,
+                'Ctrl+O': self.open_directory,
+                'Ctrl+N': self.show_add_category_dialog,
+                'Ctrl+K': self._focus_image_search,
+                'Ctrl+,': self.show_settings_dialog,
                 'Ctrl+F': lambda: self.image_label.fit_to_window() if hasattr(self, 'image_label') else None,
                 'Ctrl+=': lambda: self.image_label.zoom_in() if hasattr(self, 'image_label') else None,
                 'Ctrl+-': lambda: self.image_label.zoom_out() if hasattr(self, 'image_label') else None,
@@ -1599,18 +1693,21 @@ class ImageClassifier(QMainWindow):
 
     def _toggle_sidebar(self):
         """切换右侧面板的显示/隐藏"""
+        c = default_theme.colors
         if self.right_widget.isVisible():
             # 记录当前分割比例，然后隐藏
             self._saved_splitter_sizes = self.splitter.sizes()
             self.right_widget.hide()
-            self._sidebar_toggle_btn.setText('«')
+            self._sidebar_toggle_btn.setText('')
+            self._sidebar_toggle_btn.setIcon(create_vector_icon('sidebar_expand', c.TEXT_PRIMARY, 15))
             self._sidebar_toggle_btn.setToolTip('展开侧栏 (Ctrl+B)')
         else:
             # 恢复显示和分割比例
             self.right_widget.show()
             if self._saved_splitter_sizes:
                 self.splitter.setSizes(self._saved_splitter_sizes)
-            self._sidebar_toggle_btn.setText('»')
+            self._sidebar_toggle_btn.setText('')
+            self._sidebar_toggle_btn.setIcon(create_vector_icon('sidebar_collapse', c.TEXT_PRIMARY, 15))
             self._sidebar_toggle_btn.setToolTip('收起侧栏 (Ctrl+B)')
 
     def _toggle_toolbar(self):
@@ -1641,6 +1738,58 @@ class ImageClassifier(QMainWindow):
             if hasattr(self, 'logger'):
                 self.logger.error(f"窗口大小改变处理失败: {e}")
     
+    def _set_preview_empty_state(
+        self,
+        visible: bool,
+        last_dir: Optional[str] = None,
+        recent_dirs: Optional[List[str]] = None,
+    ) -> None:
+        panel = getattr(self, 'image_view_panel', None)
+        if panel is not None and hasattr(panel, 'set_empty_state'):
+            panel.set_empty_state(visible, last_dir=last_dir, recent_dirs=recent_dirs)
+
+    def _refresh_empty_state_recent_dirs(self, visible: Optional[bool] = None) -> None:
+        """刷新空状态卡片内的最近打开目录列表（自动清理失效本地目录）。"""
+        recent_dirs: List[str] = []
+        try:
+            recent_dirs = get_app_config().prune_missing_local_directories()
+        except Exception:
+            recent_dirs = []
+        should_show = (self.current_dir is None) if visible is None else visible
+        self._set_preview_empty_state(should_show, recent_dirs=recent_dirs)
+
+    def _on_remove_recent_directory(self, dir_path: str) -> None:
+        """手动移除单条最近打开记录并刷新空状态卡片。"""
+        try:
+            get_app_config().remove_recent_directory(dir_path)
+        except Exception as e:
+            self.logger.warning(f"移除最近目录失败: {e}")
+        self._refresh_empty_state_recent_dirs()
+
+    def dragEnterEvent(self, event):
+        if ImageViewPanel._extract_dropped_directory(event.mimeData()):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event):
+        dropped_dir = ImageViewPanel._extract_dropped_directory(event.mimeData())
+        if dropped_dir:
+            event.acceptProposedAction()
+            self._on_folder_dropped(dropped_dir)
+        else:
+            event.ignore()
+
+    def _on_folder_dropped(self, dir_path: str):
+        """响应拖放目录或空状态卡片的继续上次目录动作。"""
+        if getattr(self, '_ai_prediction_loading', False):
+            self._notify_ai_navigation_locked()
+            return
+        if getattr(self, '_ai_auto_task', None) is not None:
+            toast_warning(self, "全自动分类运行中，请先暂停再切换目录")
+            return
+        self._open_directory_with_path(dir_path)
+
     # ===== 目录和文件处理方法 =====
     
     def open_directory(self):
@@ -1648,6 +1797,9 @@ class ImageClassifier(QMainWindow):
 
         dir_path = QFileDialog.getExistingDirectory(self, '选择图片目录')
         if dir_path:
+            if getattr(self, '_file_ops_manager', None):
+                self._file_ops_manager.clear_undo_history()
+            self._set_preview_empty_state(False)
             self.current_dir = Path(dir_path)
 
             # 检测微信目录并提醒（只提醒一次）
@@ -1792,7 +1944,7 @@ class ImageClassifier(QMainWindow):
             if self._has_syncable_targets() and getattr(self, 'file_manager', None) is not None:
                 self._startup_sync_started_for_session = True
                 self._active_sync_token = getattr(self, '_active_sync_token', 0) + 1
-                self.logger.info("🔄 开始后台同步操作...")
+                self.logger.info("开始后台同步操作...")
                 if getattr(self, 'statusBar', None) is not None:
                     self.statusBar.showMessage("🔄 后台同步分类状态中...")
                 
@@ -1999,7 +2151,7 @@ class ImageClassifier(QMainWindow):
         
         self.statusBar.showMessage(f"✅ {location_type}已就绪 {len(initial_files)} 张图片，后台继续扫描...")
 
-        self.logger.info("🚀 程序UI已完全启用，用户可立即使用")
+        self.logger.info("程序UI已完全启用，用户可立即使用")
 
     def _delayed_load_state(self):
         """延迟加载状态文件，避免阻塞UI"""
@@ -2202,7 +2354,7 @@ class ImageClassifier(QMainWindow):
         # 强制更新UI列表
         self.schedule_ui_update('image_list', 'statistics')
 
-        self.logger.info(f"🎯 后台扫描完成: 实际文件 {actual_count} 个")
+        self.logger.info(f"后台扫描完成: 实际文件 {actual_count} 个")
 
         # 更新主题按钮状态（根据图片数量）
         self.update_theme_button_state()
@@ -2381,6 +2533,51 @@ class ImageClassifier(QMainWindow):
         # 更新统计（不包含 image_list，避免重建列表）
         self.schedule_ui_update('statistics')
         self.statusBar.showMessage("✅ 已移除")
+
+    def undo_last_operation(self):
+        """执行 Ctrl+Z 撤销最近一次分类或移出操作"""
+        if getattr(self, '_ai_prediction_loading', False):
+            self._notify_ai_navigation_locked()
+            return
+        if not getattr(self, '_file_ops_manager', None):
+            return
+        if not self._file_ops_manager.undo_last_operation():
+            toast_info(self, "没有可撤销的操作")
+
+    def on_operation_undone(self, path: str):
+        """撤销完成：刷新状态、同步 AI 样本并跳回被撤销的图片"""
+        if hasattr(self, 'image_list_model'):
+            is_classified = path in self.classified_images
+            is_removed = path in self.removed_images
+            is_multi = (
+                isinstance(self.classified_images.get(path), list)
+                and len(self.classified_images.get(path, [])) > 1
+            )
+            self.image_list_model.update_status_by_path(
+                path, is_classified, is_removed, is_multi
+            )
+
+        self.apply_image_filter(suppress_show=True)
+
+        # 跳回被撤销的图片，方便用户立即确认或重新归类
+        target_index = next(
+            (idx for idx, img in enumerate(self.image_files) if str(img) == path),
+            None,
+        )
+        if target_index is not None:
+            self.current_index = target_index
+            self.show_current_image()
+            self.sync_image_list_selection()
+        else:
+            self.show_current_image()
+
+        self.schedule_ui_update('statistics', 'category_counts', 'category_buttons')
+        self.refresh_category_buttons_style()
+
+        filename = Path(path).name
+        if hasattr(self, 'statusBar') and self.statusBar:
+            self.statusBar.showMessage(f"↩ 已撤销：{filename}")
+        toast_info(self, f"已撤销：{filename}")
 
     def on_file_restored(self, path: str):
         """文件恢复完成"""
@@ -2749,16 +2946,22 @@ class ImageClassifier(QMainWindow):
         self.update_category_mode_button()
 
     def update_category_mode_button(self):
-        """统一的分类模式按钮状态更新方法"""
+        """统一的分类模式按钮状态更新方法（单类/多类单色矢量图文胶囊按钮）"""
         try:
-            if hasattr(self, 'category_mode_button') and self.category_mode_button:
-                # 更新按钮图标和提示
+            button = getattr(self, 'category_mode_button', None)
+            if button is not None:
+                c = default_theme.colors
+                button.setIconSize(QSize(18, 14))
                 if self.is_multi_category:
-                    self.category_mode_button.setText('⇶')  # 多箭头表示多分类
-                    self.category_mode_button.setToolTip('多分类模式 - 点击切换到单分类模式')
+                    button.setText('多类')
+                    button.setIcon(create_vector_icon('multi_tag', c.TEXT_ON_PRIMARY, 14, right_gap=4))
+                    button.setToolTip('多分类模式：单张图片可分配多个标签（点击切换到单分类模式）')
+                    style_button(button, 'primary', 'compact', min_width=0)
                 else:
-                    self.category_mode_button.setText('→')  # 单箭头表示单分类
-                    self.category_mode_button.setToolTip('单分类模式 - 点击切换到多分类模式')
+                    button.setText('单类')
+                    button.setIcon(create_vector_icon('single_tag', c.TEXT_PRIMARY, 14, right_gap=4))
+                    button.setToolTip('单分类模式：归类后自动翻到下一张（点击切换到多分类模式）')
+                    style_button(button, 'secondary', 'compact', min_width=0)
 
                 mode_desc = "多分类" if self.is_multi_category else "单分类"
                 self.logger.debug(f"分类模式按钮状态已更新: {mode_desc}")
@@ -2967,6 +3170,7 @@ class ImageClassifier(QMainWindow):
     def show_loading_placeholder(self, image_path=None):
         """显示加载占位符"""
         try:
+            self._set_preview_empty_state(False)
             # 创建简单的加载占位符
             placeholder_size = QSize(400, 300)
             placeholder = QPixmap(placeholder_size)
@@ -4142,24 +4346,20 @@ class ImageClassifier(QMainWindow):
                 else:
                     # 从复制模式迁移到移动模式
                     self._migrate_copy_to_move()
+                if getattr(self, '_file_ops_manager', None):
+                    self._file_ops_manager.clear_undo_history()
             except Exception as e:
                 self.logger.error(f"模式迁移失败: {e}")
                 toast_error(self, f"模式迁移失败: {e}")
                 return
 
         self.is_copy_mode = is_copy
+        self._update_mode_button_visual()
 
-        # 更新按钮图标和提示
         if is_copy:
-            self.mode_button.setText('⧉')  # 重叠方块表示复制
-            self.mode_button.setToolTip('复制模式 - 点击切换到移动模式')
-            # 显示模式切换Toast
-            toast_info(self,"已切换到复制模式")
+            toast_info(self, "已切换到复制模式")
         else:
-            self.mode_button.setText('✂')  # 剪刀表示移动
-            self.mode_button.setToolTip('移动模式 - 点击切换到复制模式')
-            # 显示模式切换Toast
-            toast_info(self,"已切换到移动模式")
+            toast_info(self, "已切换到移动模式")
 
         self.logger.info(f"操作模式已切换为: {'复制' if is_copy else '移动'}")
 
@@ -4169,15 +4369,7 @@ class ImageClassifier(QMainWindow):
     def _set_mode_direct(self, is_copy):
         """直接设置操作模式，不触发迁移逻辑（用于状态恢复）"""
         self.is_copy_mode = is_copy
-
-        # 更新按钮图标和提示
-        if is_copy:
-            self.mode_button.setText('⧉')  # 重叠方块表示复制
-            self.mode_button.setToolTip('复制模式 - 点击切换到移动模式')
-        else:
-            self.mode_button.setText('✂')  # 剪刀表示移动
-            self.mode_button.setToolTip('移动模式 - 点击切换到复制模式')
-
+        self._update_mode_button_visual()
         self.logger.info(f"操作模式已恢复为: {'复制' if is_copy else '移动'}")
 
     def _migrate_copy_to_move(self):
@@ -4465,14 +4657,14 @@ class ImageClassifier(QMainWindow):
             toast_info(self, f"已回滚删除 {rollback_count} 个文件")
 
     def create_category_mode_button(self, toolbar):
-        """创建图标化的分类模式切换按钮 - 单分类/多分类"""
-        # 使用统一样式创建按钮
-        self.category_mode_button = self.create_toolbar_button('→', 'category_mode_button',
-                                                              '单分类模式 - 点击切换到多分类模式',
-                                                              self.toggle_category_mode)
+        """创建图文并排的分类模式切换按钮 - 单类/多类"""
+        self.category_mode_button = QPushButton()
+        self.category_mode_button.setObjectName('category_mode_button')
+        self.category_mode_button.clicked.connect(self.toggle_category_mode)
 
         # 添加到工具栏
         toolbar.addWidget(self.category_mode_button)
+        self.update_category_mode_button()
     
     def toggle_category_mode(self):
         """切换单分类/多分类模式"""
@@ -4563,7 +4755,7 @@ class ImageClassifier(QMainWindow):
             self.config.save_config()
 
             # 更新按钮图标和tooltip
-            self.category_panel.sort_direction_button.setText('↑' if self.config.sort_ascending else '↓')
+            self.category_panel.update_sort_direction_button(self.config.sort_ascending)
             self._update_direction_button_tooltip()
 
             # 重新排序类别
@@ -4616,7 +4808,7 @@ class ImageClassifier(QMainWindow):
         """同步排序方向按钮的UI状态（从配置加载后调用）"""
         if hasattr(self, 'category_panel') and hasattr(self.category_panel, 'sort_direction_button'):
             # 更新按钮图标
-            self.category_panel.sort_direction_button.setText('↑' if self.config.sort_ascending else '↓')
+            self.category_panel.update_sort_direction_button(self.config.sort_ascending)
             # 更新tooltip
             self._update_direction_button_tooltip()
 
@@ -4779,6 +4971,7 @@ class ImageClassifier(QMainWindow):
     def display_pixmap(self, pixmap, image_path):
         """显示QPixmap - 统一UI显示"""
         try:
+            self._set_preview_empty_state(False)
             # 直接使用EnhancedImageLabel的set_image方法
             self.image_label.set_image(pixmap)
             
@@ -4855,10 +5048,9 @@ class ImageClassifier(QMainWindow):
             if self.tutorial_manager and self.tutorial_manager.should_show_tutorial():
                 self.logger.info("首次运行，显示教程引导")
                 self.tutorial_manager.start_tutorial()
-                # 教程显示时，不检查恢复目录（避免冲突）
             else:
-                # 教程已完成或跳过，检查是否需要恢复上次目录
-                QTimer.singleShot(500, self._check_and_restore_last_directory)
+                # 已通过预览区空状态卡片展示「最近打开」列表，不再弹出遮挡界面的恢复目录模态框
+                self._refresh_empty_state_recent_dirs()
         except Exception as e:
             self.logger.error(f"检查教程显示状态失败: {e}")
 
@@ -4916,9 +5108,24 @@ class ImageClassifier(QMainWindow):
             self.logger.error(f"检查恢复目录失败: {e}")
 
     def _open_directory_with_path(self, dir_path: str):
-        """使用指定路径打开目录（内部方法，用于恢复上次目录）"""
+        """使用指定路径打开目录（内部方法，用于恢复上次目录与拖放目录）"""
         try:
-            self.current_dir = Path(dir_path)
+            target = Path(dir_path)
+            if not target.exists() or not target.is_dir():
+                try:
+                    get_app_config().remove_recent_directory(dir_path)
+                except Exception:
+                    pass
+                self._refresh_empty_state_recent_dirs()
+                toast_warning(self, f"目录不存在或无法访问，已从最近记录中移除：{target.name or dir_path}")
+                return
+
+            if getattr(self, '_ai_manager', None):
+                self._ai_manager.clear_project()
+            if getattr(self, '_file_ops_manager', None):
+                self._file_ops_manager.clear_undo_history()
+            self._set_preview_empty_state(False)
+            self.current_dir = target
 
             # 检测微信目录并提醒（只提醒一次）
             if not hasattr(self, '_wechat_warned'):
@@ -4928,8 +5135,8 @@ class ImageClassifier(QMainWindow):
                 self._show_wechat_warning()
 
             # 检查是否为网络路径
-            path_str = str(self.current_dir)
-            is_network_path = path_str.startswith('\\\\')
+            is_network = is_network_path(self.current_dir)
+            self.is_network_working_path = is_network
 
             # Task 1.1修复：通知图像加载器当前工作路径类型
             try:
@@ -4937,17 +5144,35 @@ class ImageClassifier(QMainWindow):
             except Exception as e:
                 self.logger.warning(f"设置图像加载器工作路径失败: {e}")
 
-            if is_network_path:
+            # 设置配置文件路径为图片目录的父目录
+            try:
+                self.config.set_base_dir(str(self.current_dir.parent))
+            except ConfigError as e:
+                if "Permission denied" in str(e) or "权限" in str(e):
+                    toast_error(self, f"⚠️ 无法打开目录：该路径没有写入权限\n路径：{self.current_dir.parent}")
+                else:
+                    toast_error(self, f"⚠️ 打开目录失败：{e}")
+                self.current_dir = None
+                return
+
+            if is_network:
                 # 网络路径提醒
                 toast_info(self, '🚀 SMB/NAS路径已启用专项优化')
                 self.logger.info(f"恢复网络路径: {self.current_dir}")
             else:
                 self.logger.info(f"恢复本地路径: {self.current_dir}")
                 # 显示本地目录打开成功通知
-                toast_success(self, f"已恢复目录：{self.current_dir.name}")
+                toast_success(self, f"已打开目录：{self.current_dir.name}")
 
-            # 设置配置文件路径为图片目录的父目录
-            self.config.set_base_dir(str(self.current_dir.parent))
+            try:
+                get_app_config().update_last_opened_drive_info(str(self.current_dir), is_network)
+            except Exception as e:
+                self.logger.error(f"保存最后打开的目录信息失败: {e}")
+
+            self._image_search_text = ""
+            if hasattr(self, 'image_search_widget'):
+                self.image_search_widget.clear_and_collapse()
+            self._deactivate_category_focus()
 
             # 先启动图片扫描，让UI立即响应
             self.load_images()
@@ -5031,9 +5256,12 @@ class ImageClassifier(QMainWindow):
 
             # 更新按钮图标和提示
             if hasattr(self, 'theme_button'):
-                theme_icon = '☾' if new_theme == "light" else '☼'  # ☾ 月亮(暗色) ☼ 太阳(亮色)
+                theme_icon_kind = 'moon' if new_theme == "light" else 'sun'
                 theme_tooltip = '切换到暗色主题' if new_theme == "light" else '切换到亮色主题'
-                self.theme_button.setText(theme_icon)
+                self.theme_button.setText('')
+                self.theme_button.setIcon(
+                    create_vector_icon(theme_icon_kind, default_theme.colors.TEXT_PRIMARY, 15)
+                )
                 self.theme_button.setToolTip(theme_tooltip)
 
             toast_success(self, f'已切换到{"暗色" if new_theme == "dark" else "亮色"}主题')
@@ -5150,6 +5378,12 @@ class ImageClassifier(QMainWindow):
                 delegate = self.image_list.itemDelegate()
                 if hasattr(delegate, 'refresh_theme'):
                     delegate.refresh_theme()
+
+            if hasattr(self, 'image_list_title_icon_label'):
+                self.image_list_title_icon_label.setPixmap(
+                    create_vector_pixmap('folder', c.PRIMARY, 16)
+                )
+                self.image_list_title_icon_label.setStyleSheet("background: transparent; border: none;")
 
             if hasattr(self, 'image_list_title_label'):
                 self.image_list_title_label.setStyleSheet(f"""
@@ -5269,25 +5503,32 @@ class ImageClassifier(QMainWindow):
                     if hasattr(button, 'update_label_colors'):
                         button.update_label_colors()
 
-            # 更新工具栏方形按钮样式（主题切换时需要刷新）
+            # 更新工具栏方形按钮样式与单色矢量图标（主题切换时需要刷新）
+            is_dark = default_theme.is_dark
+            sidebar_visible = (
+                self.right_widget.isVisible() if hasattr(self, 'right_widget') else True
+            )
             toolbar_buttons = [
-                ('mode_button', 'mode_button'),
-                ('category_mode_button', 'category_mode_button'),
-                ('refresh_button', 'refresh_button'),
-                ('theme_button', 'theme_button'),
-                ('settings_button', 'settings_button'),
-                ('help_button', 'help_button'),
-                ('filter_button', 'filter_button'),
-                ('folder_button', 'folder_button'),
-                ('_sidebar_toggle_btn', 'sidebar_toggle_button'),
-                ('_toolbar_collapse_btn', 'toolbar_collapse_button'),
+                ('refresh_button', 'refresh'),
+                ('theme_button', 'sun' if is_dark else 'moon'),
+                ('settings_button', 'settings'),
+                ('help_button', 'help'),
+                ('filter_button', 'filter'),
+                ('folder_button', 'folder'),
+                ('_sidebar_toggle_btn', 'sidebar_collapse' if sidebar_visible else 'sidebar_expand'),
+                ('_toolbar_collapse_btn', 'chevron_up'),
             ]
-            for attr_name, object_name in toolbar_buttons:
+            for attr_name, icon_kind in toolbar_buttons:
                 if hasattr(self, attr_name):
                     button = getattr(self, attr_name)
                     if button:
                         style_icon_button(button)
+                        button.setIconSize(QSize(15, 15))
+                        button.setIcon(create_vector_icon(icon_kind, c.TEXT_PRIMARY, 15))
 
+            self._refresh_primary_toolbar_icons()
+            self._update_mode_button_visual()
+            self.update_category_mode_button()
             # 强制重绘
             self.update()
 

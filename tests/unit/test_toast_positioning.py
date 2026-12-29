@@ -36,7 +36,9 @@ def test_create_mode_button_initializes_silently_and_toasts_on_click(qtbot):
         mock_toast.assert_not_called()
 
     window._save_state_sync.assert_not_called()
-    assert window.mode_button.text() == "⧉"
+    assert window.mode_button.text() == "复制"
+    assert not window.mode_button.icon().isNull()
+    assert window.mode_button.property("uiRole") == "secondary"
     assert "复制模式" in window.mode_button.toolTip()
 
     with patch("ui.main_window.toast_info") as mock_toast:
@@ -44,7 +46,9 @@ def test_create_mode_button_initializes_silently_and_toasts_on_click(qtbot):
         mock_toast.assert_called_once_with(window, "已切换到移动模式")
 
     assert window.is_copy_mode is False
-    assert window.mode_button.text() == "✂"
+    assert window.mode_button.text() == "移动"
+    assert not window.mode_button.icon().isNull()
+    assert window.mode_button.property("uiRole") == "danger"
 
 
 def test_toast_repositions_when_parent_resizes_or_maximizes(qtbot):

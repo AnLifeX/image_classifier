@@ -123,14 +123,18 @@ class DownloadControllerStub(QObject):
 
 
 def test_toolbar_add_category_action_opens_dialog(qapp):
-    """工具栏添加类别按钮应打开对话框且不污染类别集合。"""
+    """工具栏打开目录为主按钮、添加类别为次按钮，点击添加类别应打开对话框且不污染类别集合。"""
     window = ToolbarHarness()
     try:
         window.create_toolbar()
         action = next(
             item for item in window.toolbar.actions()
-            if item.text() == "➕ 添加类别"
+            if item.text() == "添加类别"
         )
+        assert window.open_directory_toolbar_button.property("uiRole") == "primary"
+        assert window.add_category_toolbar_button.property("uiRole") == "secondary"
+        assert not window.open_directory_action.icon().isNull()
+        assert not window.add_category_action.icon().isNull()
 
         action.trigger()
 

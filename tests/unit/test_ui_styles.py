@@ -430,3 +430,255 @@ def test_help_templates_use_current_feature_names():
     assert "新增类别" not in rendered_help
     assert "点击右下角版本号可打开更新中心" in rendered_help
     assert "版本发展历程" not in rendered_help
+
+
+def test_statistics_progress_colors_use_brand_blue_and_success_green(qtbot):
+    from ui.components.widgets.statistics_panel import StatisticsPanel
+    from ui.components.styles.theme import default_theme
+
+    panel = StatisticsPanel()
+    qtbot.addWidget(panel)
+    c = default_theme.colors
+
+    assert StatisticsPanel._progress_colors(0) == (c.GRAY_300, c.GRAY_400)
+    assert StatisticsPanel._progress_colors(15) == (c.PRIMARY, c.PRIMARY_DARK)
+    assert StatisticsPanel._progress_colors(60) == (c.PRIMARY, c.PRIMARY_DARK)
+    assert StatisticsPanel._progress_colors(99) == (c.PRIMARY, c.PRIMARY_DARK)
+    assert StatisticsPanel._progress_colors(100) == (c.SUCCESS, c.SUCCESS_DARK)
+
+
+def test_image_view_panel_empty_state_and_folder_drop_extraction(qtbot, tmp_path):
+    from PyQt6.QtCore import QMimeData, QUrl
+    from PyQt6.QtGui import QPixmap
+    from ui._main_window.panels.image_view_panel import ImageViewPanel
+
+    panel = ImageViewPanel()
+    qtbot.addWidget(panel)
+    panel.resize(900, 620)
+    panel.show()
+
+    assert panel.empty_state_card.isVisible()
+    assert not panel.recent_dirs_container.isVisible()
+
+    # 配置多个最近目录后在空状态卡片内展示“最近打开”列表（最多 5 条）
+    dirs = []
+    for i in range(6):
+        d = tmp_path / f"dataset_batch_{i + 1}"
+        d.mkdir()
+        dirs.append(str(d))
+    panel.set_empty_state(True, recent_dirs=dirs)
+    assert panel.recent_dirs_container.isVisible()
+    assert len(panel._recent_row_buttons) == 5
+    first_btn, _ = panel._recent_row_buttons[0]
+    assert "dataset_batch_1" in first_btn.text()
+
+    last_dir = Path(dirs[0])
+    # 点击最近目录项应发射打开信号
+    opened = []
+    panel.reopen_last_directory_requested.connect(opened.append)
+    first_btn.click()
+    assert opened == [str(last_dir)]
+
+    # 拖放目录或目录内文件均能解析到目标文件夹
+    mime_dir = QMimeData()
+    mime_dir.setUrls([QUrl.fromLocalFile(str(last_dir))])
+    assert ImageViewPanel._extract_dropped_directory(mime_dir) == str(last_dir)
+
+    sample_file = last_dir / "pic.png"
+    sample_file.write_bytes(b"png")
+    mime_file = QMimeData()
+    mime_file.setUrls([QUrl.fromLocalFile(str(sample_file))])
+    assert ImageViewPanel._extract_dropped_directory(mime_file) == str(last_dir)
+
+    # 加载图片后自动隐藏空状态卡片
+    pm = QPixmap(64, 64)
+    panel.set_image(pm)
+    assert not panel.empty_state_card.isVisible()
+
+
+def test_app_config_recent_directories_cap_dedup_and_prune(tmp_path):
+    import logging
+    from utils.app_config import AppConfig
+
+    cfg = object.__new__(AppConfig)
+    cfg.logger = logging.getLogger("recent-dirs-test")
+    cfg._config_file = tmp_path / "app_config.json"
+    cfg._config = cfg._get_default_config()
+
+    existing_dirs = []
+    for i in range(6):
+        d = tmp_path / f"dir_{i}"
+        d.mkdir()
+        existing_dirs.append(str(d))
+        cfg.add_recent_directory(str(d))
+
+    # 最多保留 5 条，且最新的在前
+    assert len(cfg.recent_directories) == 5
+    assert cfg.recent_directories[0] == existing_dirs[-1]
+    assert existing_dirs[0] not in cfg.recent_directories
+
+    # 重复添加已有目录应置顶而不重复
+    cfg.add_recent_directory(existing_dirs[2])
+    assert cfg.recent_directories[0] == existing_dirs[2]
+    assert len(cfg.recent_directories) == 5
+
+    # 删除某个本地目录后，prune 应自动将其移除并保留其余有效目录与网络 UNC 路径
+    deleted = Path(existing_dirs[2])
+    deleted.rmdir()
+    cfg.add_recent_directory(r"\\nas\share\dataset")
+    pruned = cfg.prune_missing_local_directories()
+    assert str(deleted) not in pruned
+    assert r"\\nas\share\dataset" in pruned
+    assert cfg.last_opened_directory == r"\\nas\share\dataset"
+
+
+def test_clamp_dialog_to_screen_fits_short_secondary_screen(qtbot):
+    from PyQt6.QtCore import QRect
+    from PyQt6.QtWidgets import QDialog, QVBoxLayout
+    from ui.components.dialog_utils import clamp_dialog_to_screen, configure_dialog
+
+    dialog = QDialog()
+    layout = QVBoxLayout(dialog)
+    configure_dialog(dialog, layout)
+    qtbot.addWidget(dialog)
+
+    assert hasattr(dialog, "_screen_clamp_filter")
+
+    dialog.resize(1400, 960)
+    dialog.move(2200, 900)
+    short_screen = QRect(1920, 0, 1280, 680)
+    clamp_dialog_to_screen(dialog, short_screen)
+
+    assert dialog.width() <= short_screen.width() - 48
+    assert dialog.height() <= short_screen.height() - 48
+    assert dialog.x() >= short_screen.left()
+    assert dialog.y() >= short_screen.top()
+    assert dialog.x() + dialog.width() <= short_screen.right() + 1
+    assert dialog.y() + dialog.height() <= short_screen.bottom() + 1
+
+
+def test_toolbar_mode_buttons_render_icon_text_pills_with_semantic_roles(qtbot):
+    import logging
+    from unittest.mock import Mock
+    from PyQt6.QtWidgets import QMainWindow, QToolBar
+    from ui.main_window import ImageClassifier
+
+    class _Harness(ImageClassifier):
+        def __init__(self):
+            QMainWindow.__init__(self)
+            self.logger = logging.getLogger("pill-btn-test")
+            self.is_copy_mode = True
+            self.is_multi_category = False
+            self.classified_images = {}
+            self.removed_images = set()
+            self._save_state_sync = Mock()
+
+        def closeEvent(self, event):
+            event.accept()
+
+    win = _Harness()
+    qtbot.addWidget(win)
+    tb = QToolBar(win)
+
+    ImageClassifier.create_mode_button(win, tb)
+    ImageClassifier.create_category_mode_button(win, tb)
+
+    assert win.mode_button.text() == "复制"
+    assert not win.mode_button.icon().isNull()
+    assert win.mode_button.property("uiRole") == "secondary"
+    assert win.category_mode_button.text() == "单类"
+    assert not win.category_mode_button.icon().isNull()
+    assert win.category_mode_button.property("uiRole") == "secondary"
+
+    win.is_multi_category = True
+    ImageClassifier.update_category_mode_button(win)
+    assert win.category_mode_button.text() == "多类"
+    assert not win.category_mode_button.icon().isNull()
+    assert win.category_mode_button.property("uiRole") == "primary"
+
+
+def test_add_categories_dialog_supports_ctrl_enter_and_ctrl_shift_enter_shortcuts(
+    qtbot, tmp_path
+):
+    from PyQt6.QtGui import QKeySequence
+    from PyQt6.QtWidgets import QWidget
+    from ui.dialogs.add_categories_dialog import AddCategoriesDialog
+
+    class _ParentStub(QWidget):
+        def __init__(self, img_dir: Path):
+            super().__init__()
+            self.current_dir = img_dir
+            self.config = None
+
+        def load_categories(self):
+            pass
+
+        def update_category_buttons(self):
+            pass
+
+    img_dir = tmp_path / "images"
+    img_dir.mkdir()
+    parent = _ParentStub(img_dir)
+    qtbot.addWidget(parent)
+
+    dialog = AddCategoriesDialog(set(), parent)
+    qtbot.addWidget(dialog)
+
+    assert "Ctrl+Enter" in dialog.add_btn.text()
+    assert "Ctrl+Shift+Enter" in dialog.continue_btn.text()
+    assert "Esc" in dialog.cancel_btn.text()
+
+    registered = {sc.key().toString() for sc in dialog._shortcuts}
+    assert QKeySequence("Ctrl+Return").toString() in registered
+    assert QKeySequence("Ctrl+Shift+Return").toString() in registered
+
+    # 验证添加并继续快捷键触发后创建目录并清空输入框
+    dialog.edit.setPlainText("猫")
+    sc_continue = next(
+        sc for sc in dialog._shortcuts
+        if sc.key() == QKeySequence("Ctrl+Shift+Return")
+    )
+    sc_continue.activated.emit()
+    assert (tmp_path / "猫").is_dir()
+    assert dialog.edit.toPlainText() == ""
+
+    # 验证添加快捷键触发后创建目录并接受对话框
+    dialog.edit.setPlainText("狗")
+    sc_add = next(
+        sc for sc in dialog._shortcuts
+        if sc.key() == QKeySequence("Ctrl+Return")
+    )
+    sc_add.activated.emit()
+    assert (tmp_path / "狗").is_dir()
+    assert dialog.result() == QDialog.DialogCode.Accepted
+
+
+def test_help_templates_document_new_shortcuts():
+    html_root = Path(__file__).resolve().parents[2] / "assets" / "html"
+    quick = (html_root / "quick_start.html").read_text(encoding="utf-8")
+    guide = (html_root / "user_guide.html").read_text(encoding="utf-8")
+
+    for key in ("Ctrl+O", "Ctrl+Z", "Ctrl+N", "Ctrl+Enter", "Ctrl+Shift+Enter", "Ctrl+K", "F1"):
+        assert key in quick
+        assert key in guide
+
+
+def test_settings_theme_uses_sliding_segmented_control(qtbot):
+    from ui.components.widgets.segmented_control import SegmentedControl
+    from ui.dialogs.settings.settings_dialog import SettingsDialog
+
+    dialog = SettingsDialog()
+    qtbot.addWidget(dialog)
+
+    assert isinstance(dialog.theme_combo, SegmentedControl)
+    assert dialog.theme_combo.count() == 3
+
+    received = []
+    dialog.theme_combo.currentIndexChanged.connect(received.append)
+    target = 1 if dialog.theme_combo.currentIndex() != 1 else 0
+    dialog.theme_combo.setCurrentIndex(target, animate=False)
+    assert dialog.theme_combo.currentIndex() == target
+    assert received == [target]
+
+
+
