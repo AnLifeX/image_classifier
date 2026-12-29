@@ -117,6 +117,7 @@ class ImageNavigationManager(QObject):
         self._loading_in_progress = False
         self._initial_batch_loaded = False
         self._background_loading = False
+        self._seen_paths: set = set()
         self._current_requested_image: Optional[str] = None  # 当前请求加载的图片路径（用于异步加载验证）
 
         # 列表选择立即同步，单一定时器在布局变化后再校准一次。
@@ -210,6 +211,7 @@ class ImageNavigationManager(QObject):
         self._mutator.set_removed_images(set())
 
         # 重置状态
+        self._seen_paths.clear()
         self._mutator.set_all_image_files([])
         self._mutator.set_image_files([])
         self._mutator.set_current_index(-1)
@@ -232,7 +234,9 @@ class ImageNavigationManager(QObject):
         self._logger.info(f"接收到初始批次: {len(initial_files)} 个文件")
 
         # 设置初始显示文件
-        self._mutator.set_image_files(initial_files.copy())
+        initial_copy = initial_files.copy()
+        self._seen_paths = {str(f) for f in initial_copy}
+        self._mutator.set_image_files(initial_copy)
         self._mutator.set_all_image_files(initial_files.copy())
         self._mutator.set_current_index(0 if initial_files else -1)
 
@@ -281,22 +285,38 @@ class ImageNavigationManager(QObject):
         self.scan_progress.emit(message)
 
     def on_files_found(self, file_batch: List[Path]):
-        """处理后续发现的文件批次（增量更新）"""
+        """处理后续发现的文件批次（O(batch) 增量去重与节流刷新）"""
         if not self._background_loading:
             return
 
-        # 去重：只添加新文件
-        existing_paths = {str(f) for f in self._state.image_files}
-        new_files = [f for f in file_batch if str(f) not in existing_paths]
+        current_files = self._state.image_files
+        # 兼容外部直接替换 image_files（含单元测试）时同步去重集合
+        if len(self._seen_paths) != len(current_files):
+            self._seen_paths = {str(f) for f in current_files}
+
+        # O(batch) 增量去重，避免每批 O(N) 重建集合
+        new_files = []
+        for f in file_batch:
+            path_str = str(f)
+            if path_str not in self._seen_paths:
+                self._seen_paths.add(path_str)
+                new_files.append(f)
 
         if new_files:
-            # 增量扩展文件列表
-            current_files = list(self._state.image_files)
-            current_files.extend(new_files)
+            prev_total = len(self._state.all_image_files)
+            # 原地扩展避免每次批次 O(N) 拷贝整表
+            if isinstance(current_files, list):
+                current_files.extend(new_files)
+            else:
+                current_files = list(current_files) + new_files
             self._mutator.set_image_files(current_files)
 
-            all_files = list(self._state.all_image_files)
-            all_files.extend(new_files)
+            all_files = self._state.all_image_files
+            if isinstance(all_files, list):
+                if all_files is not current_files:
+                    all_files.extend(new_files)
+            else:
+                all_files = list(all_files) + new_files
             self._mutator.set_all_image_files(all_files)
 
             # 更新图片加载器的文件列表引用
@@ -304,14 +324,14 @@ class ImageNavigationManager(QObject):
 
             current_total = len(all_files)
 
-            # 节流：每1000个文件更新一次UI
-            if current_total % 1000 == 0:
-                self._ui.schedule_ui_update('image_list')
-                self._ui.update_status_bar(f"🧐 后台发现 {current_total} 个文件...")
-                self._logger.info(f"[后台扫描] 增量更新，累计 {current_total} 个文件")
-
-            # 发射列表更新信号
-            self.list_updated.emit(current_files)
+            # 节流：小目录直接发射，大目录按每 1000 文件里程碑发射避免重复重建模型
+            crossed_milestone = (current_total // 1000) > (prev_total // 1000)
+            if current_total < 500 or crossed_milestone:
+                if crossed_milestone:
+                    self._ui.schedule_ui_update('image_list')
+                    self._ui.update_status_bar(f"🧐 后台发现 {current_total} 个文件...")
+                    self._logger.info(f"[后台扫描] 增量更新，累计 {current_total} 个文件")
+                self.list_updated.emit(current_files)
 
     def on_scan_finished(self, total_count: int):
         """扫描完成处理"""

@@ -6165,15 +6165,81 @@ class ImageClassifier(QMainWindow):
             self.logger.error(f"准备保存状态失败: {e}")
 
     def _build_state_data(self) -> dict:
-        """在真正写盘前创建一次最新状态快照。"""
+        """在真正写盘前创建一次线程安全的最新状态快照。"""
+        classified_snapshot = {
+            path: list(cat) if isinstance(cat, list) else cat
+            for path, cat in self.classified_images.items()
+        }
         return {
-            'classified_images': dict(self.classified_images),
+            'classified_images': classified_snapshot,
             'removed_images': list(self.removed_images),
             'last_index': self.current_index,
             'version': self.version,
             'is_copy_mode': self.is_copy_mode,
             'is_multi_category': self.is_multi_category,
         }
+
+    def _ensure_state_save_infra(self) -> None:
+        """延迟初始化后台单线程写盘器与并发保护锁（兼容最小测试替身）。"""
+        if not hasattr(self, '_state_save_lock') or self._state_save_lock is None:
+            self._state_save_lock = threading.Lock()
+        if not hasattr(self, '_state_save_io_lock') or self._state_save_io_lock is None:
+            self._state_save_io_lock = threading.Lock()
+        if not hasattr(self, '_pending_async_save'):
+            self._pending_async_save = None
+        if not hasattr(self, '_state_save_worker_active'):
+            self._state_save_worker_active = False
+        if not hasattr(self, '_state_save_future'):
+            self._state_save_future = None
+        if not hasattr(self, '_state_save_executor') or self._state_save_executor is None:
+            self._state_save_executor = ThreadPoolExecutor(
+                max_workers=1,
+                thread_name_prefix="state-save",
+            )
+
+    @staticmethod
+    def _write_state_file_atomic(state_file: Path, state_data: dict) -> None:
+        """先写入同目录临时文件再原子替换，防止写盘中断导致状态 JSON 损坏。"""
+        target = Path(state_file)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = target.with_name(f".{target.name}.{threading.get_ident()}.tmp")
+        try:
+            with open(tmp_path, 'w', encoding='utf-8') as f:
+                json.dump(state_data, f, ensure_ascii=False, indent=2)
+            tmp_path.replace(target)
+        except Exception:
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except OSError:
+                pass
+            raise
+
+    def _wait_for_state_save(self, timeout: float = 5.0) -> None:
+        """等待在途的后台状态写入完成（供同步落盘、关闭窗口及测试调用）。"""
+        future = getattr(self, '_state_save_future', None)
+        if future is not None:
+            try:
+                future.result(timeout=timeout)
+            except Exception as e:
+                self.logger.debug(f"等待后台状态保存完成时捕获异常: {e}")
+
+    def _drain_async_state_saves(self) -> None:
+        """在单后台线程中顺序消费合并后的最新状态快照。"""
+        while True:
+            with self._state_save_lock:
+                pending = self._pending_async_save
+                if pending is None:
+                    self._state_save_worker_active = False
+                    return
+                self._pending_async_save = None
+            state_file, state_data = pending
+            try:
+                with self._state_save_io_lock:
+                    self._write_state_file_atomic(state_file, state_data)
+                self.logger.debug(f"状态已后台原子保存到: {state_file}")
+            except Exception as e:
+                self.logger.error(f"后台异步保存状态失败: {e}")
 
     def _flush_pending_state_save(self) -> None:
         """写入合并后的最后一个状态保存请求。"""
@@ -6208,9 +6274,12 @@ class ImageClassifier(QMainWindow):
             parent_dir = self.current_dir.parent
             state_file = parent_dir / 'classification_state.json'
 
-            # 立即同步保存
-            with open(state_file, 'w', encoding='utf-8') as f:
-                json.dump(state_data, f, ensure_ascii=False, indent=2)
+            self._ensure_state_save_infra()
+            with self._state_save_lock:
+                # 同步落盘已是最新状态，丢弃排队中的旧异步快照
+                self._pending_async_save = None
+            with self._state_save_io_lock:
+                self._write_state_file_atomic(state_file, state_data)
 
             self.logger.info(f"模式状态已同步保存到: {state_file}")
 
@@ -6218,19 +6287,20 @@ class ImageClassifier(QMainWindow):
             self.logger.error(f"同步保存状态失败: {e}")
 
     def _async_save_state(self, state_file, state_data):
-        """执行合并后的状态写入。"""
+        """将状态快照提交至单后台线程合并落盘，避免阻塞 UI 主线程。"""
         try:
-            with open(state_file, 'w', encoding='utf-8') as f:
-                json.dump(state_data, f, ensure_ascii=False, indent=2)
-                
-            self.logger.debug(f"状态已异步保存到: {state_file}")
-                
+            self._ensure_state_save_infra()
+            with self._state_save_lock:
+                self._pending_async_save = (Path(state_file), state_data)
+                if not self._state_save_worker_active:
+                    self._state_save_worker_active = True
+                    self._state_save_future = self._state_save_executor.submit(
+                        self._drain_async_state_saves
+                    )
         except Exception as e:
-            self.logger.error(f"异步保存状态失败: {e}")
-            # 如果异步保存失败，尝试同步保存作为备份
+            self.logger.error(f"提交后台保存状态失败，回退原子同步写盘: {e}")
             try:
-                with open(state_file, 'w', encoding='utf-8') as f:
-                    json.dump(state_data, f, ensure_ascii=False, indent=2)
+                self._write_state_file_atomic(Path(state_file), state_data)
                 self.logger.info(f"备份同步保存成功: {state_file}")
             except Exception as backup_error:
                 self.logger.error(f"备份保存也失败: {backup_error}")
@@ -6277,6 +6347,10 @@ class ImageClassifier(QMainWindow):
                     self.config.save_config()
                 if hasattr(self, 'current_dir') and self.current_dir:
                     self._save_state_sync()
+                self._wait_for_state_save(timeout=5.0)
+                executor = getattr(self, '_state_save_executor', None)
+                if executor is not None:
+                    executor.shutdown(wait=False)
                 self.logger.info("最终状态保存完成")
             except Exception as e:
                 self.logger.error(f"最终保存失败: {e}")

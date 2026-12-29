@@ -719,3 +719,41 @@ def test_continuous_state_saves_flush_at_max_interval(qtbot, tmp_path):
         window._state_save_max_timer.stop()
         window.close()
         window.deleteLater()
+
+
+def test_async_state_save_writes_atomically_in_background(tmp_path):
+    """后台异步保存应原子写盘、合并最新快照且不残留 .tmp 文件。"""
+    import json
+
+    window = ToolbarHarness()
+    images_dir = tmp_path / "images"
+    images_dir.mkdir(parents=True, exist_ok=True)
+    window.current_dir = images_dir
+    window.classified_images = {str(images_dir / "1.jpg"): "cat_a"}
+    window.removed_images = set()
+    window.current_index = 7
+    window.is_copy_mode = True
+    window.is_multi_category = False
+    window._pending_state_file = None
+    window._state_save_timer = None
+    window._state_save_max_timer = None
+
+    try:
+        window.save_state()
+        window.current_index = 9
+        window.save_state()
+        window._wait_for_state_save(timeout=5.0)
+
+        state_file = tmp_path / "classification_state.json"
+        assert state_file.is_file()
+        data = json.loads(state_file.read_text(encoding="utf-8"))
+        assert data["last_index"] == 9
+        assert data["classified_images"] == {str(images_dir / "1.jpg"): "cat_a"}
+        assert list(tmp_path.glob("*.tmp")) == []
+    finally:
+        executor = getattr(window, "_state_save_executor", None)
+        if executor is not None:
+            executor.shutdown(wait=True)
+        window.close()
+        window.deleteLater()
+
