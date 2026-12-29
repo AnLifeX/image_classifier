@@ -532,6 +532,7 @@ def test_image_view_panel_empty_state_and_folder_drop_extraction(qtbot, tmp_path
     panel.show()
 
     assert panel.empty_state_card.isVisible()
+    assert not panel.image_label.info_button.isVisible()
     assert not panel.recent_dirs_container.isVisible()
 
     # 配置多个最近目录后在空状态卡片内展示“最近打开”列表（最多 5 条）
@@ -584,10 +585,48 @@ def test_image_view_panel_empty_state_and_folder_drop_extraction(qtbot, tmp_path
     mime_file.setUrls([QUrl.fromLocalFile(str(sample_file))])
     assert ImageViewPanel._extract_dropped_directory(mime_file) == str(last_dir)
 
-    # 加载图片后自动隐藏空状态卡片
+    # 加载图片后自动隐藏空状态卡片并显示信息按钮
     pm = QPixmap(64, 64)
     panel.set_image(pm)
     assert not panel.empty_state_card.isVisible()
+    assert panel.image_label.info_button.isVisible()
+
+
+def test_info_panel_labels_survive_repeated_theme_toggles(qtbot):
+    """明暗主题来回切换时，图片信息浮层子标签不应被主窗口 apply_theme 覆写为深黑字。"""
+    import logging
+    from PyQt6.QtWidgets import QMainWindow
+    from ui._main_window.panels.image_view_panel import ImageViewPanel
+    from ui.components.styles.theme import default_theme
+    from ui.main_window import ImageClassifier
+
+    class _ThemeHarness(ImageClassifier):
+        def __init__(self):
+            QMainWindow.__init__(self)
+            self.logger = logging.getLogger("info-panel-theme-test")
+            self.image_view_panel = ImageViewPanel(self)
+            self.image_label = self.image_view_panel.get_image_label()
+            self.setCentralWidget(self.image_view_panel)
+
+        def closeEvent(self, event):
+            event.accept()
+
+    win = _ThemeHarness()
+    qtbot.addWidget(win)
+    win.image_label.create_info_panel()
+    assert win.image_label.info_panel.objectName() == "image_info_panel"
+
+    original_theme = default_theme.get_current_theme()
+    try:
+        for theme_name in ("light", "dark", "light", "dark"):
+            default_theme.set_theme(theme_name)
+            ImageClassifier.apply_theme(win)
+
+        for lbl in win.image_label.info_panel.findChildren(QLabel):
+            assert lbl.styleSheet() == ""
+            assert not lbl.property("uiAutoThemeColor")
+    finally:
+        default_theme.set_theme(original_theme)
 
 
 def test_app_config_recent_directories_cap_dedup_and_prune(tmp_path):
