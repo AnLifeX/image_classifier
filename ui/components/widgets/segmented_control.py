@@ -71,6 +71,11 @@ class SegmentedControl(QWidget):
             return self._items[self._current_index][2]
         return None
 
+    def itemData(self, index: int) -> Any:
+        if 0 <= index < len(self._items):
+            return self._items[index][2]
+        return None
+
     def setCurrentIndex(self, index: int, *, animate: bool = True) -> None:
         if not (0 <= index < len(self._items)):
             return
