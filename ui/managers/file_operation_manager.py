@@ -671,9 +671,21 @@ class FileOperationManager(QObject):
         Returns:
             最终目标路径；返回 None 表示取消
         """
-        source_hash = self._get_file_hash(source_path)
-        target_hash = self._get_file_hash(target_path)
         target_file = Path(target_path)
+        source_file = Path(source_path)
+
+        # 快速短路：文件大小不同必然内容不同，避免对大文件白算两次 MD5
+        try:
+            sizes_match = source_file.stat().st_size == target_file.stat().st_size
+        except OSError:
+            sizes_match = True
+
+        if sizes_match:
+            source_hash = self._get_file_hash(source_path)
+            target_hash = self._get_file_hash(target_path)
+        else:
+            source_hash = None
+            target_hash = None
 
         if source_hash and source_hash == target_hash:
             overwrite = self._ui.show_question(
@@ -720,7 +732,7 @@ class FileOperationManager(QObject):
         try:
             md5 = hashlib.md5()
             with open(file_path, "rb") as f:
-                for chunk in iter(lambda: f.read(4096), b""):
+                for chunk in iter(lambda: f.read(1024 * 1024), b""):
                     md5.update(chunk)
             return md5.hexdigest()
         except Exception as e:

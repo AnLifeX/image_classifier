@@ -410,6 +410,7 @@ class TestMainWindowFileStateManagerBinding:
         assert harness.classified_images == {key_1: "cat_a"}
         assert harness.removed_images == {key_2}
 
+        harness._wait_for_state_save()
         saved = json.loads(state_file.read_text(encoding="utf-8"))
         assert saved["classified_images"] == {key_1: "cat_a"}
         assert saved["removed_images"] == [key_2]
@@ -574,6 +575,7 @@ class TestBackgroundStartupSyncAndMerge:
             key_1 = str(current_dir / "1.png")
             assert harness.removed_images == {key_1}
 
+            harness._wait_for_state_save()
             state_file = tmp_path / "classification_state.json"
             assert state_file.is_file()
             saved = json.loads(state_file.read_text(encoding="utf-8"))

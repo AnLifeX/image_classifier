@@ -850,3 +850,20 @@ class TestFileOperationManager:
 
         # 验证：使用 copy2 而不是 move
         assert mock_copy.called
+
+    def test_duplicate_file_different_size_skips_md5_hash(
+        self, manager, tmp_path
+    ):
+        """同名目标文件大小不同时直接短路重命名，不计算 MD5。"""
+        src = tmp_path / "a.jpg"
+        dst = tmp_path / "target.jpg"
+        src.write_bytes(b"1234")
+        dst.write_bytes(b"123456789")
+
+        with patch.object(manager, "_get_file_hash") as mock_hash:
+            result = manager._handle_duplicate_file(str(src), str(dst))
+
+        mock_hash.assert_not_called()
+        assert result is not None
+        assert Path(result).name == "target_1.jpg"
+

@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from PyQt6.QtCore import QThread, pyqtSignal
 from utils.exceptions import DirectoryScanError
+from utils.file_operations import is_network_path
 from utils.performance import performance_monitor
 
 
@@ -50,12 +51,12 @@ class FileScannerThread(QThread):
         self.cancelled = True
         
     def _is_network_path(self, path):
-        """检查是否为网络路径"""
-        return str(path).startswith('\\\\')
+        """检查是否为网络路径（兼容 UNC 路径与映射网络盘符）"""
+        return is_network_path(path)
         
     @performance_monitor
     def _quick_scan_for_initial_batch(self, directory, target_count=100):
-        """快速扫描获取初始批次文件（用于立即显示）"""
+        """快速扫描获取初始批次文件（使用 os.scandir 避免逐文件额外 stat RPC）"""
         files = []
         # 针对网络路径大幅减少初始批次，提高响应速度
         is_network = self._is_network_path(directory)
@@ -65,41 +66,48 @@ class FileScannerThread(QThread):
             actual_target = min(30, target_count)  # 本地路径取30张，平衡响应性和展示效果
         
         try:
-            # 优先扫描根目录
-            for file_path in directory.iterdir():
-                if self.cancelled:
-                    break
-                    
-                if file_path.is_file() and file_path.suffix.lower() in self.image_extensions:
-                    files.append(file_path)
-                    if len(files) >= actual_target:
+            # 优先使用 os.scandir 扫描根目录（复用目录项文件属性，零额外 stat）
+            with os.scandir(str(directory)) as entries:
+                for entry in entries:
+                    if self.cancelled:
                         break
+                    ext = os.path.splitext(entry.name)[1].lower()
+                    if ext in self.image_extensions and entry.is_file(follow_symlinks=False):
+                        files.append(Path(entry.path))
+                        if len(files) >= actual_target:
+                            break
             
             # 网络路径优化：如果已有文件就立即返回，不继续扫描子目录
             if is_network and len(files) > 0:
                 self.logger.info(f"[快速扫描] 网络路径获得{len(files)}张图片，立即返回避免延迟")
                 return self._smart_sort_files(files)[:actual_target]
             
-            # 如果根目录文件不够，扫描子目录（本地路径或网络路径无文件时）
+            # 如果根目录文件不够，使用 os.walk 有限度扫描子目录
             if len(files) < actual_target and not self.cancelled:
-                scan_count = 0  # 限制扫描的子目录数量
-                max_scan_dirs = 5 if is_network else 20  # 网络路径限制扫描目录数
-                
-                for root in directory.rglob('*'):
+                scan_dirs = 0
+                max_scan_dirs = 5 if is_network else 20
+                existing = {str(f) for f in files}
+                for root, _dirs, filenames in os.walk(str(directory)):
                     if self.cancelled:
                         break
-                    
-                    # 网络路径限制扫描深度，避免长时间等待
-                    if is_network:
-                        scan_count += 1
-                        if scan_count > max_scan_dirs:
-                            self.logger.info(f"[快速扫描] 网络路径已扫描{max_scan_dirs}个子目录，停止扫描")
+                    if root == str(directory):
+                        continue
+                    scan_dirs += 1
+                    if scan_dirs > max_scan_dirs:
+                        break
+                    for filename in filenames:
+                        if self.cancelled:
                             break
-                        
-                    if root.is_file() and root.suffix.lower() in self.image_extensions:
-                        files.append(root)
-                        if len(files) >= actual_target:
-                            break
+                        ext = os.path.splitext(filename)[1].lower()
+                        if ext in self.image_extensions:
+                            full_path = os.path.join(root, filename)
+                            if full_path not in existing:
+                                existing.add(full_path)
+                                files.append(Path(full_path))
+                                if len(files) >= actual_target:
+                                    break
+                    if len(files) >= actual_target:
+                        break
                             
             # 智能排序：优先显示可能的图片
             sorted_files = self._smart_sort_files(files)
@@ -135,22 +143,14 @@ class FileScannerThread(QThread):
             if is_network:
                 self.logger.info("检测到网络路径，使用保守扫描策略")
             
-            # 第一阶段：快速获取目录项统计（网络路径跳过统计避免延迟）
+            # 第一阶段：跳过无谓的全目录预计数遍历，直接开始快速扫描首批文件
             if is_network:
                 self.logger.info("检测到网络路径，跳过目录统计直接开始扫描")
                 self.scan_progress.emit("网络路径快速扫描中...")
             else:
-                self.scan_progress.emit("正在分析目录结构...")
-                try:
-                    total_items = sum(1 for _ in self.current_dir.iterdir())
-                    self.logger.info(f"目录访问正常，共有 {total_items} 个项目")
-                except Exception as e:
-                    self.logger.error(f"目录访问失败: {e}")
-                    self.scan_finished.emit(0)
-                    return
+                self.scan_progress.emit("正在准备初始批次文件...")
                 
             # 第二阶段：快速准备初始批次
-            self.scan_progress.emit("正在准备初始批次文件...")
             initial_batch = self._quick_scan_for_initial_batch(self.current_dir, 100)
             
             if initial_batch and not self.cancelled:
@@ -165,9 +165,9 @@ class FileScannerThread(QThread):
                 self.scan_progress.emit("开始全面扫描...")
                 self.logger.info("开始全面扫描...")
             
-            all_files = []
-            # 网络路径使用更大的批次减少频繁更新，本地路径保持响应性
-            batch_size = 200 if is_network else 100
+            all_files_count = 0
+            # 使用较大批次（500）减少跨线程信号与主线程唤醒开销
+            batch_size = 500
             current_batch = []
             initial_paths = {str(f) for f in initial_batch}  # 避免重复
             
@@ -185,11 +185,11 @@ class FileScannerThread(QThread):
                         # 快速检查扩展名
                         ext = os.path.splitext(filename)[1].lower()
                         if ext in self.image_extensions:
-                            file_path = Path(root) / filename
+                            full_path = os.path.join(root, filename)
                             
-                            if str(file_path) not in initial_paths:  # 避免重复
-                                all_files.append(file_path)
-                                current_batch.append(file_path)
+                            if full_path not in initial_paths:  # 避免重复
+                                all_files_count += 1
+                                current_batch.append(Path(full_path))
                                 
                                 # 批次发送
                                 if len(current_batch) >= batch_size:
@@ -198,13 +198,11 @@ class FileScannerThread(QThread):
                     
                     # 每处理一个目录，让出CPU时间，避免阻塞
                     if len(dirs) > 0:
-                        # 网络路径减少延迟频率，本地路径保持响应性
                         if is_network:
-                            # 网络路径每处理5个目录才休眠一次，提高扫描速度
-                            if len(all_files) % 50 == 0:  # 每扫描50个文件休眠一次
+                            if all_files_count % 200 == 0:
                                 self.msleep(2)
                         else:
-                            self.msleep(1)  # 本地路径保持原来的频率
+                            self.msleep(1)
                         
             except Exception as e:
                 self.logger.error(f"扫描过程出错: {e}")
@@ -215,7 +213,7 @@ class FileScannerThread(QThread):
                 self.files_found.emit(current_batch)
             
             # 计算总数（包括初始批次）
-            total_count = len(initial_batch) + len(all_files)
+            total_count = len(initial_batch) + all_files_count
             
             if not self.cancelled:
                 self.logger.info(f"文件扫描完成，总计 {total_count} 个图片文件")

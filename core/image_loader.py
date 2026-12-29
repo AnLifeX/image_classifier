@@ -1307,7 +1307,8 @@ class HighPerformanceImageLoader(QThread):
             memory_gb = psutil.virtual_memory().total / (1024**3)
             
             # 检测网络环境（如果当前目录是网络路径）
-            is_network_env = hasattr(self, 'current_directory') and is_network_path(getattr(self, 'current_directory', ''))
+            current_working_path = getattr(self, 'current_working_path', None)
+            is_network_env = bool(current_working_path and is_network_path(current_working_path))
             
             if is_network_env:
                 # 网络环境：大幅减少线程数，避免网络拥塞
@@ -1330,13 +1331,13 @@ class HighPerformanceImageLoader(QThread):
             # 确保至少有2个线程
             max_threads = max(2, max_threads)
             
-            # 为exe打包优化：进一步限制
+            # 为exe打包优化：网络保持保守，本地放宽至最多6线程以充分利用多核解码
             if hasattr(sys, 'frozen'):  # 检测是否为exe
                 if is_network_env:
-                    max_threads = min(max_threads, 2)  # 网络+EXE环境最多2个线程
+                    max_threads = min(max_threads, 3)  # 网络+EXE环境最多3个线程
                 else:
-                    max_threads = min(max_threads, 3)  # 本地+EXE环境最多3个线程
-                self.logger.info(f"[线程池] EXE环境限制线程数为:{max_threads}")
+                    max_threads = min(max_threads, 6)  # 本地+EXE环境最多6个线程
+                self.logger.info(f"[线程池] EXE环境线程数上限调整为:{max_threads}")
 
             env_type = "网络" if is_network_env else "本地"
             self.logger.debug(f"[线程池配置] {env_type}环境 CPU核心:{cpu_count}物理/{logical_cpu_count}逻辑 "
@@ -1353,35 +1354,28 @@ class HighPerformanceImageLoader(QThread):
             return pool, 3
         
     def _get_optimal_cache_size(self):
-        """根据系统内存动态确定缓存大小 - 针对17-20MB大图片优化"""
+        """根据系统内存动态确定图像缓存上限，平衡流畅度与整机内存安全"""
         try:
             total_memory = psutil.virtual_memory().total
             available_memory = psutil.virtual_memory().available
-            
-            # 针对大图片优化：确保能缓存足够多的17-20MB图片
-            # 平均图片大小按20MB估算，滑动窗口50张，需要约1GB
-            estimated_large_image_cache = 30 * 20 * 1024 * 1024  # 30张 * 20MB (网络路径进一步减少缓存)
-            
-            # 更激进的策略：使用85%的可用内存，为大图片预留更多空间
-            target_usage = available_memory * 0.85
-            
-            # 设置针对大图片的最小值
-            min_cache = max(2 * 1024 * 1024 * 1024, estimated_large_image_cache)  # 最少2GB或大图片缓存需求
-            max_cache = min(total_memory * 0.7, 12 * 1024 * 1024 * 1024)  # 最多12GB或总内存70%
-            
-            optimal_size = max(min_cache, min(max_cache, target_usage))
-            
-            # 计算理论缓存图片数量
-            avg_image_size = 15 * 1024 * 1024  # 假设平均15MB
+
+            # 保守占用 35% 可用内存，上限 3GB 且不超过总内存 30%，为 AI 模型与系统留足空间
+            target_usage = available_memory * 0.35
+            min_cache = 512 * 1024 * 1024  # 最少 512MB
+            max_cache = min(int(total_memory * 0.30), 3 * 1024 * 1024 * 1024)
+            optimal_size = max(min_cache, min(max_cache, int(target_usage)))
+
+            avg_image_size = 15 * 1024 * 1024
             estimated_image_count = optimal_size // avg_image_size
 
-            self.logger.debug(f"大图片优化缓存策略: {optimal_size / 1024 / 1024:.0f}MB "
-                             f"(可用内存: {available_memory / 1024 / 1024 / 1024:.1f}GB, "
-                             f"使用率: {optimal_size / available_memory * 100:.0f}%, "
-                             f"预计可缓存: {estimated_image_count}张15MB图片)")
+            self.logger.debug(
+                f"平衡内存缓存策略: {optimal_size / 1024 / 1024:.0f}MB "
+                f"(可用内存: {available_memory / 1024 / 1024 / 1024:.1f}GB, "
+                f"预计可缓存: {estimated_image_count}张15MB图片)"
+            )
             return int(optimal_size)
         except ImportError:
-            return 3 * 1024 * 1024 * 1024  # 默认3GB，为大图片预留更多
+            return 1 * 1024 * 1024 * 1024  # 默认1GB
     
     def _is_valid_pixmap(self, pixmap):
         """安全检查pixmap是否有效，避免numpy数组布尔值判断错误"""
