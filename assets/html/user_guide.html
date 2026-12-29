@@ -12,7 +12,7 @@
 
 <h4 style="color: {{text_primary}};">类别管理</h4>
 <ul style="line-height: 1.8; color: {{text_primary}};">
-<li><b>添加类别</b>：单个添加或批量添加（逗号分隔）</li>
+<li><b>添加类别</b>：点击“添加类别”或按 <b>Ctrl+N</b> 打开批量添加弹窗（逗号或换行分隔）；弹窗内按 <b>Ctrl+Enter</b> 添加并关闭，按 <b>Ctrl+Shift+Enter</b> 添加并继续，按 <b>Esc</b> 取消</li>
 <li><b>编辑类别</b>：右键类别按钮选择"编辑"</li>
 <li><b>删除类别</b>：右键类别按钮选择"删除"</li>
 <li><b>快捷键设置</b>：右键类别按钮选择"设置快捷键"</li>
@@ -21,55 +21,91 @@
 
 <h3 style="color: {{text_primary}}; margin-top: 20px;">图片浏览与操作</h3>
 
-<h4 style="color: {{text_primary}};">视图控制</h4>
+<h4 style="color: {{text_primary}};">全局与视图快捷键</h4>
 <table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width: 100%; margin: 10px 0; border: 1px solid {{border}};">
 <tr style="background-color: {{bg_secondary}};">
-<th style="width: 20%; padding: 8px; border: 1px solid {{border}}; text-align: left; color: {{text_primary}};">功能</th>
-<th style="width: 30%; padding: 8px; border: 1px solid {{border}}; text-align: left; color: {{text_primary}};">操作方法</th>
-<th style="width: 20%; padding: 8px; border: 1px solid {{border}}; text-align: left; color: {{text_primary}};">快捷键</th>
-<th style="width: 30%; padding: 8px; border: 1px solid {{border}}; text-align: left; color: {{text_primary}};">说明</th>
+<th style="width: 22%; padding: 8px; border: 1px solid {{border}}; text-align: left; color: {{text_primary}};">功能</th>
+<th style="width: 24%; padding: 8px; border: 1px solid {{border}}; text-align: left; color: {{text_primary}};">操作方法</th>
+<th style="width: 22%; padding: 8px; border: 1px solid {{border}}; text-align: left; color: {{text_primary}};">快捷键</th>
+<th style="width: 32%; padding: 8px; border: 1px solid {{border}}; text-align: left; color: {{text_primary}};">说明</th>
 </tr>
 <tr>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">打开目录</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">工具栏 / 拖入窗口</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">Ctrl+O</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">选择待分类的图片目录</td>
+</tr>
+<tr style="background-color: {{bg_hover}};">
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">添加类别</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">工具栏按钮</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">Ctrl+N</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">打开批量添加类别弹窗（弹窗内支持 Ctrl+Enter 添加、Ctrl+Shift+Enter 添加并继续）</td>
+</tr>
+<tr>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">撤销上一步</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">快捷键</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">Ctrl+Z</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">逐级回退最近 50 步分类或移出操作，并自动跳回对应图片</td>
+</tr>
+<tr style="background-color: {{bg_hover}};">
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">搜索图片</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">图片列表搜索框</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">Ctrl+K</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">展开并聚焦文件名搜索框，按 Esc 收起</td>
+</tr>
+<tr>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">打开设置 / 帮助</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">工具栏图标</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">Ctrl+, / F1</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">快速打开设置面板或帮助说明弹窗</td>
+</tr>
+<tr style="background-color: {{bg_hover}};">
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">适应窗口</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">菜单/快捷键</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">Ctrl+F</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">自动调整图片大小适应显示区域</td>
 </tr>
-<tr style="background-color: {{bg_hover}};">
+<tr>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">放大图片</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">滚轮向上/菜单</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">Ctrl + =</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">放大图片，最大倍数可在设置中配置（默认3倍，最大20倍）</td>
 </tr>
-<tr>
+<tr style="background-color: {{bg_hover}};">
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">缩小图片</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">滚轮向下/菜单</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">Ctrl + -</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">缩小图片显示</td>
 </tr>
-<tr style="background-color: {{bg_hover}};">
+<tr>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">原始大小</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">菜单/快捷键</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">Ctrl + 0</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">显示图片100%原始大小</td>
 </tr>
-<tr>
+<tr style="background-color: {{bg_hover}};">
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">拖拽移动</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">鼠标左键拖拽</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">-</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">移动图片查看不同区域</td>
 </tr>
-<tr style="background-color: {{bg_hover}};">
+<tr>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">收起/展开侧栏</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">工具栏按钮</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">Ctrl+B</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">隐藏或显示右侧控制面板，图片预览占满全宽</td>
 </tr>
-<tr>
+<tr style="background-color: {{bg_hover}};">
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">收起/展开工具栏</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">工具栏按钮</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">Ctrl+T</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">隐藏或显示顶部工具栏，释放更多垂直空间</td>
+</tr>
+<tr>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">刷新同步</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">工具栏按钮</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">F5</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">扫描外部目录变动并同步分类/移出记录</td>
 </tr>
 </table>
 
@@ -80,7 +116,7 @@
 <li><b>分类方法</b>：双击类别按钮、使用快捷键或按回车键</li>
 <li><b>多分类模式</b>：同一张图片可分配到多个类别</li>
 <li><b>删除图片</b>：按 Delete 键将图片移动到 "remove" 文件夹</li>
-<li><b>撤销操作</b>：支持撤销分类（单/多分类）和撤销删除，再次点击已分类类别或已删除图片的 Delete 键即可撤销</li>
+<li><b>撤销操作</b>：按 <b>Ctrl+Z</b> 可连续撤销最近 50 步分类或移出操作（自动跳回对应图片）；也可再次点击已分类类别或对已移出图片再按 Delete 恢复</li>
 </ul>
 
 <h4 style="color: {{text_primary}};">分类模式详解</h4>
@@ -98,7 +134,7 @@
 <h5 style="color: {{primary}}; margin-top: 0;">多分类模式（新功能）</h5>
 <ul style="margin: 5px 0; padding-left: 20px; line-height: 1.6; color: {{text_primary}};">
 <li><b>灵活分类</b>：一张图片可以同时属于多个类别</li>
-<li><b>切换方式</b>：点击工具栏的"→/⇶"按钮切换单/多分类</li>
+<li><b>切换方式</b>：点击工具栏的“→ 单类 / ⇶ 多类”按钮切换单/多分类</li>
 <li><b>分类操作</b>：点击类别按钮添加分类，再次点击取消分类</li>
 <li><b>视觉反馈</b>：多分类的类别按钮显示蓝色背景</li>
 <li><b>应用场景</b>：标签化管理，如"风景+日落"、"人物+室内"等</li>

@@ -35,11 +35,12 @@ class Config:
             # 图像控制快捷键
             'Ctrl+=', 'Ctrl+-', 'Ctrl+0', 'Ctrl+F',
             # 系统功能键
-            'F5', 'Escape', 'Tab', 'Shift+Tab',
+            'F1', 'F5', 'Escape', 'Tab', 'Shift+Tab',
             # 常用系统快捷键
             'Ctrl+C', 'Ctrl+V', 'Ctrl+X', 'Ctrl+Z', 'Ctrl+Y',
             'Ctrl+A', 'Ctrl+S', 'Ctrl+O', 'Ctrl+N', 'Ctrl+Q',
             'Alt+F4', 'Ctrl+W', 'Ctrl+T', 'Ctrl+R',
+            'Ctrl+B', 'Ctrl+K', 'Ctrl+,',
         }
         self.reserved_categories = {'remove'}  # 保留的类别名称
         

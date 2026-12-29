@@ -13,10 +13,11 @@
 """
 
 from pathlib import Path
+import copy
 import shutil
 import hashlib
 import logging
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
@@ -31,9 +32,12 @@ class FileOperationManager(QObject):
     file_moved = pyqtSignal(str, str)          # src, dst
     file_removed = pyqtSignal(str)             # path
     file_restored = pyqtSignal(str)            # path
+    operation_undone = pyqtSignal(str)         # path
     mode_changed = pyqtSignal(bool)            # is_copy_mode
     migration_progress = pyqtSignal(str, int, int)  # step, current, total
     operation_failed = pyqtSignal(str, str)    # path, reason
+
+    MAX_UNDO_STACK = 50
 
     def __init__(
         self,
@@ -59,6 +63,151 @@ class FileOperationManager(QObject):
         self._ui = ui
         self._navigator = navigator
         self._logger = logger or logging.getLogger(__name__)
+        self._undo_stack: List[Dict[str, Any]] = []
+        self._is_undoing = False
+
+    # ========== 撤销历史栈管理 ==========
+
+    def clear_undo_history(self) -> None:
+        """清空撤销历史（切换目录或模式迁移后调用）"""
+        self._undo_stack.clear()
+
+    def can_undo(self) -> bool:
+        """当前是否存在可撤销的操作记录"""
+        return bool(self._undo_stack)
+
+    @staticmethod
+    def _normalize_categories(category) -> List[str]:
+        if isinstance(category, list):
+            return [c for c in category if isinstance(c, str) and c]
+        if isinstance(category, str) and category:
+            return [category]
+        return []
+
+    def _record_undo_entry(
+        self,
+        file_path: str,
+        prev_category,
+        prev_removed: bool,
+    ) -> None:
+        """记录操作前快照，供 Ctrl+Z 逐级回退。"""
+        if self._is_undoing:
+            return
+        self._undo_stack.append(
+            {
+                "file_path": file_path,
+                "prev_category": copy.deepcopy(prev_category),
+                "prev_removed": bool(prev_removed),
+            }
+        )
+        if len(self._undo_stack) > self.MAX_UNDO_STACK:
+            del self._undo_stack[: len(self._undo_stack) - self.MAX_UNDO_STACK]
+
+    def _remove_file_if_exists(self, target_file: Path) -> None:
+        """静默删除目标副本（带只读移除与重试），用于复制模式回退。"""
+        if not target_file.exists():
+            return
+        try:
+            remove_readonly(target_file)
+            retry_file_operation(target_file.unlink, max_retries=5, delay=0.2)
+        except Exception as e:
+            self._logger.warning("撤销时删除副本失败: %s (%s)", target_file, e)
+
+    def _copy_if_missing(self, src_file: Path, dst_dir: Path, filename: str) -> None:
+        """复制模式回退到历史分类/移出目录时补回缺失副本。"""
+        if not src_file.exists():
+            return
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        dst_file = dst_dir / filename
+        if not dst_file.exists():
+            shutil.copy2(src_file, dst_file)
+            remove_readonly(dst_file)
+
+    def undo_last_operation(self) -> bool:
+        """撤销最近一次分类或移出操作，恢复到操作前的状态与文件位置。"""
+        if not self._state.current_dir or not self._undo_stack:
+            return False
+
+        entry = self._undo_stack.pop()
+        file_path = entry["file_path"]
+        prev_category = entry["prev_category"]
+        prev_removed = bool(entry["prev_removed"])
+
+        self._is_undoing = True
+        try:
+            current_dir = self._state.current_dir
+            parent_dir = current_dir.parent
+            source_file = Path(file_path)
+            real_path = Path(str(self._state.get_real_file_path(source_file)))
+
+            cur_category = self._state.classified_images.get(file_path)
+            cur_removed = file_path in self._state.removed_images
+
+            cur_cats = self._normalize_categories(cur_category)
+            prev_cats = self._normalize_categories(prev_category)
+
+            if self._state.is_copy_mode:
+                # 1. 移除当前有、但历史快照没有的分类副本
+                for cat in cur_cats:
+                    if cat not in prev_cats:
+                        self._remove_file_if_exists(parent_dir / cat / source_file.name)
+
+                # 2. 若当前在 remove、历史不在 remove，删除 remove 副本
+                if cur_removed and not prev_removed:
+                    self._remove_file_if_exists(parent_dir / "remove" / source_file.name)
+
+                # 3. 补回历史快照应存在的副本
+                copy_source = source_file if source_file.exists() else real_path
+                for cat in prev_cats:
+                    if cat not in cur_cats:
+                        self._copy_if_missing(copy_source, parent_dir / cat, source_file.name)
+                if prev_removed and not cur_removed:
+                    self._copy_if_missing(copy_source, parent_dir / "remove", source_file.name)
+            else:
+                # 移动模式：单一物理文件在 原目录 / 分类目录 / remove 之间搬回
+                if prev_removed:
+                    dst_dir = parent_dir / "remove"
+                elif prev_cats:
+                    dst_dir = parent_dir / prev_cats[0]
+                else:
+                    dst_dir = current_dir
+
+                if real_path.exists() and real_path.parent != dst_dir:
+                    dst_dir.mkdir(parents=True, exist_ok=True)
+                    target_file = dst_dir / source_file.name
+                    if target_file.exists() and target_file.resolve() != real_path.resolve():
+                        target_file = self._ensure_unique_name(target_file)
+                    try:
+                        remove_readonly(real_path)
+                    except Exception:
+                        pass
+                    shutil.move(str(real_path), str(target_file))
+
+            # 恢复内存状态
+            if prev_removed:
+                self._mutator.remove_classified_image(file_path)
+                self._mutator.add_removed_image(file_path)
+            elif prev_category:
+                self._mutator.remove_from_removed(file_path)
+                self._mutator.set_classified_image(file_path, copy.deepcopy(prev_category))
+            else:
+                self._mutator.remove_from_removed(file_path)
+                self._mutator.remove_classified_image(file_path)
+
+            self._ui.save_state()
+            self._ui.schedule_ui_update('category_counts', 'statistics', 'ui_state')
+            self._ui.refresh_category_buttons_style()
+            self.operation_undone.emit(file_path)
+            self._logger.info("已撤销最近一次操作: %s", source_file.name)
+            return True
+        except Exception as e:
+            # 回退失败时放回栈顶，避免静默丢失
+            self._undo_stack.append(entry)
+            self._logger.error("撤销最近一次操作失败: %s", e)
+            self.operation_failed.emit(file_path, str(e))
+            return False
+        finally:
+            self._is_undoing = False
 
     # ========== 模式管理 ==========
 
@@ -143,6 +292,7 @@ class FileOperationManager(QObject):
 
                 if old_category == category_name:
                     # 传入原始路径 file_path，_undo_classification 内部会处理状态清理
+                    self._record_undo_entry(file_path, old_category, was_removed)
                     self._undo_classification(file_path, category_name)
                     self._ui.refresh_category_buttons_style()
                     return
@@ -159,6 +309,7 @@ class FileOperationManager(QObject):
                 if old_category:
                     self._maybe_remove_copied_file(real_path, old_category)
 
+            self._record_undo_entry(file_path, old_category, was_removed)
             self._ui.save_state()
             self._ui.schedule_ui_update('category_counts', 'statistics', 'ui_state')
             self._ui.refresh_category_buttons_style()
@@ -226,6 +377,7 @@ class FileOperationManager(QObject):
 
             # 已在移除列表则执行撤销删除
             if file_path in self._state.removed_images:
+                self._record_undo_entry(file_path, None, True)
                 self._undo_removal(file_path)  # 修复：传入原始file_path而不是real_path
                 return  # _undo_removal内部已发射file_restored信号
 
@@ -248,6 +400,7 @@ class FileOperationManager(QObject):
             else:
                 self._execute_file_operation_with_check(real_path, 'remove', is_remove=True)
 
+            self._record_undo_entry(file_path, old_category, False)
             self._ui.save_state()
             self._ui.apply_image_filter(suppress_show=True)  # 重新计算 visible_indices，抑制显示避免重复
 
@@ -449,6 +602,7 @@ class FileOperationManager(QObject):
                         except Exception as e:
                             self._logger.error("清理remove副本失败: %s", e)
 
+            self.clear_undo_history()
             self.set_mode(False)
             self._ui.refresh_category_buttons_style()
             if failures:
@@ -492,6 +646,7 @@ class FileOperationManager(QObject):
                         dialog.setValue(idx + 1)
                     self.migration_progress.emit("move_to_copy", idx + 1, total)
 
+            self.clear_undo_history()
             self.set_mode(True)
             self._ui.refresh_category_buttons_style()
             if failures:

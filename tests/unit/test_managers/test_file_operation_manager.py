@@ -867,3 +867,137 @@ class TestFileOperationManager:
         assert result is not None
         assert Path(result).name == "target_1.jpg"
 
+
+class _RealDiskHarness:
+    """用真实临时目录驱动 FileOperationManager，验证多步撤销与磁盘状态一致性。"""
+
+    def __init__(self, current_dir: Path, is_copy_mode: bool = True, is_multi: bool = False):
+        self.current_dir = current_dir
+        self.is_copy_mode = is_copy_mode
+        self.is_multi_category = is_multi
+        self.classified_images = {}
+        self.removed_images = set()
+        self.categories = {"cat_a", "cat_b"}
+        self.image_files = []
+        self.current_index = 0
+
+    def get_real_file_path(self, path: Path) -> Path:
+        p = Path(path)
+        if self.is_copy_mode:
+            return p
+        path_str = str(p)
+        if path_str in self.removed_images:
+            return self.current_dir.parent / "remove" / p.name
+        cat = self.classified_images.get(path_str)
+        if isinstance(cat, str):
+            return self.current_dir.parent / cat / p.name
+        return p
+
+    def set_classified_image(self, path: str, category) -> None:
+        self.classified_images[path] = category
+
+    def remove_classified_image(self, path: str) -> None:
+        self.classified_images.pop(path, None)
+
+    def add_removed_image(self, path: str) -> None:
+        self.removed_images.add(path)
+
+    def remove_from_removed(self, path: str) -> None:
+        self.removed_images.discard(path)
+
+    def set_copy_mode(self, is_copy: bool) -> None:
+        self.is_copy_mode = is_copy
+
+
+def test_undo_stack_copy_mode_single_and_multi_category_roundtrip(tmp_path, mock_ui, mock_navigator, qtbot):
+    """复制模式下连续分类、改类、移除后，Ctrl+Z 应逐级精准回退文件与状态。"""
+    img_dir = tmp_path / "images"
+    img_dir.mkdir()
+    img = img_dir / "sample.jpg"
+    img.write_bytes(b"img-bytes")
+    img_str = str(img)
+
+    harness = _RealDiskHarness(img_dir, is_copy_mode=True, is_multi=False)
+    mgr = FileOperationManager(harness, harness, mock_ui, mock_navigator)
+
+    assert mgr.can_undo() is False
+    assert mgr.undo_last_operation() is False
+
+    # 步骤 1: 分类到 cat_a
+    mgr.move_to_category(img_str, "cat_a")
+    assert harness.classified_images[img_str] == "cat_a"
+    assert (tmp_path / "cat_a" / "sample.jpg").exists()
+
+    # 步骤 2: 改类到 cat_b
+    mgr.move_to_category(img_str, "cat_b")
+    assert harness.classified_images[img_str] == "cat_b"
+    assert (tmp_path / "cat_b" / "sample.jpg").exists()
+    assert not (tmp_path / "cat_a" / "sample.jpg").exists()
+
+    # 步骤 3: 移出到 remove
+    mgr.move_to_remove(img_str)
+    assert img_str in harness.removed_images
+    assert img_str not in harness.classified_images
+    assert (tmp_path / "remove" / "sample.jpg").exists()
+
+    # 撤销 1: 从 remove 恢复回 cat_b
+    with qtbot.waitSignal(mgr.operation_undone, timeout=1000) as blocker:
+        assert mgr.undo_last_operation() is True
+    assert blocker.args == [img_str]
+    assert img_str not in harness.removed_images
+    assert harness.classified_images[img_str] == "cat_b"
+    assert (tmp_path / "cat_b" / "sample.jpg").exists()
+    assert not (tmp_path / "remove" / "sample.jpg").exists()
+
+    # 撤销 2: 从 cat_b 恢复回 cat_a
+    assert mgr.undo_last_operation() is True
+    assert harness.classified_images[img_str] == "cat_a"
+    assert (tmp_path / "cat_a" / "sample.jpg").exists()
+    assert not (tmp_path / "cat_b" / "sample.jpg").exists()
+
+    # 撤销 3: 从 cat_a 恢复回未分类
+    assert mgr.undo_last_operation() is True
+    assert img_str not in harness.classified_images
+    assert not (tmp_path / "cat_a" / "sample.jpg").exists()
+    assert img.exists()
+    assert mgr.can_undo() is False
+
+
+def test_undo_stack_move_mode_restores_physical_file_across_steps(tmp_path, mock_ui, mock_navigator):
+    """移动模式下归类后移出，连续撤销应将物理文件依次搬回分类目录与原图目录。"""
+    img_dir = tmp_path / "images"
+    img_dir.mkdir()
+    img = img_dir / "move_sample.jpg"
+    img.write_bytes(b"move-bytes")
+    img_str = str(img)
+
+    harness = _RealDiskHarness(img_dir, is_copy_mode=False, is_multi=False)
+    mgr = FileOperationManager(harness, harness, mock_ui, mock_navigator)
+
+    mgr.move_to_category(img_str, "cat_a")
+    assert not img.exists()
+    assert (tmp_path / "cat_a" / "move_sample.jpg").exists()
+
+    mgr.move_to_remove(img_str)
+    assert not (tmp_path / "cat_a" / "move_sample.jpg").exists()
+    assert (tmp_path / "remove" / "move_sample.jpg").exists()
+
+    # 撤销移出 -> 回到 cat_a
+    assert mgr.undo_last_operation() is True
+    assert harness.classified_images[img_str] == "cat_a"
+    assert (tmp_path / "cat_a" / "move_sample.jpg").exists()
+    assert not (tmp_path / "remove" / "move_sample.jpg").exists()
+
+    # 撤销分类 -> 回到原图目录
+    assert mgr.undo_last_operation() is True
+    assert img_str not in harness.classified_images
+    assert img.exists()
+    assert not (tmp_path / "cat_a" / "move_sample.jpg").exists()
+
+    # 清空历史后不再可撤销
+    mgr.move_to_category(img_str, "cat_a")
+    assert mgr.can_undo() is True
+    mgr.clear_undo_history()
+    assert mgr.can_undo() is False
+
+

@@ -264,7 +264,7 @@ class ImageNavigationManager(QObject):
         # 后台标记：程序已可用，全量扫描在后台继续
         self._background_loading = True
 
-        self._logger.info("🚀 程序UI已完全启用，用户可立即使用")
+        self._logger.info("程序UI已完全启用，用户可立即使用")
 
         # 通知上层：列表已更新（首批）
         self.list_updated.emit(self._state.image_files)

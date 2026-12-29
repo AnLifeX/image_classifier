@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QEvent, QObject, QRect, Qt
 from PyQt6.QtWidgets import (
+    QApplication,
     QDialog,
     QGridLayout,
     QLabel,
@@ -100,6 +101,70 @@ def create_button(
     )
 
 
+def _resolve_dialog_screen_geometry(dialog: QDialog) -> Optional[QRect]:
+    """解析弹窗所属屏幕（优先自身屏幕 -> 父窗口屏幕 -> 主屏幕）的可用区域。"""
+    screen = dialog.screen()
+    if screen is None:
+        parent = dialog.parentWidget()
+        if parent is not None:
+            screen = parent.screen()
+    if screen is None:
+        screen = QApplication.primaryScreen()
+    return screen.availableGeometry() if screen is not None else None
+
+
+def clamp_dialog_to_screen(
+    dialog: QDialog,
+    available_geo: Optional[QRect] = None,
+    *,
+    margin: int = 24,
+) -> None:
+    """将弹窗尺寸与位置约束在目标屏幕可用区域内，防止副屏或低分辨率屏截断。"""
+    available = available_geo or _resolve_dialog_screen_geometry(dialog)
+    if available is None or available.width() <= 0 or available.height() <= 0:
+        return
+
+    max_width = max(320, available.width() - margin * 2)
+    max_height = max(240, available.height() - margin * 2)
+
+    if dialog.minimumWidth() > max_width:
+        dialog.setMinimumWidth(max_width)
+    if dialog.minimumHeight() > max_height:
+        dialog.setMinimumHeight(max_height)
+
+    target_w = min(max(dialog.width(), dialog.sizeHint().width()), max_width)
+    target_h = min(max(dialog.height(), dialog.sizeHint().height()), max_height)
+    if dialog.width() > max_width or dialog.height() > max_height:
+        dialog.resize(target_w, target_h)
+
+    frame = dialog.frameGeometry()
+    width = max(frame.width(), dialog.width())
+    height = max(frame.height(), dialog.height())
+    x = dialog.x()
+    y = dialog.y()
+
+    if x + width > available.right():
+        x = available.right() - width
+    if y + height > available.bottom():
+        y = available.bottom() - height
+    if x < available.left():
+        x = available.left()
+    if y < available.top():
+        y = available.top()
+    if x != dialog.x() or y != dialog.y():
+        dialog.move(x, y)
+
+
+class _DialogScreenClampFilter(QObject):
+    """在弹窗显示时自动约束至所在屏幕可用区域（跳过已有自定义适配的弹窗）。"""
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Show and isinstance(obj, QDialog):
+            if not hasattr(obj, "_fit_to_screen"):
+                clamp_dialog_to_screen(obj)
+        return False
+
+
 def configure_dialog(
     dialog: QDialog,
     layout: Optional[QLayout] = None,
@@ -107,13 +172,17 @@ def configure_dialog(
     style_type: str = "complete",
     compact: bool = False,
 ) -> None:
-    """应用统一弹窗外观，以及 24/16 或 20/12 的边距节奏。"""
+    """应用统一弹窗外观，以及 24/16 或 20/12 的边距节奏，并自动挂载屏边界保护。"""
     dialog.setStyleSheet(DialogStyles.get_dialog_style_by_type(style_type))
     if layout is not None:
         margin = 20 if compact else default_theme.sizes.DIALOG_MARGIN_PX
         spacing = 12 if compact else default_theme.sizes.DIALOG_SPACING_PX
         layout.setContentsMargins(margin, margin, margin, margin)
         layout.setSpacing(spacing)
+    if not hasattr(dialog, "_screen_clamp_filter"):
+        clamp_filter = _DialogScreenClampFilter(dialog)
+        dialog._screen_clamp_filter = clamp_filter
+        dialog.installEventFilter(clamp_filter)
 
 
 class ThemedMessageBox(QMessageBox):
