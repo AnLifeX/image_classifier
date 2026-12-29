@@ -376,6 +376,10 @@ class ImageClassifier(QMainWindow):
             self._ai_manager.status_changed.connect(self._on_ai_status_changed)
             self._ai_manager.index_progress.connect(self._on_ai_index_progress)
             self._ai_manager.prediction_ready.connect(self._on_ai_prediction_ready)
+            if hasattr(self._ai_manager, "batch_prediction_ready"):
+                self._ai_manager.batch_prediction_ready.connect(
+                    self._on_ai_batch_prediction_ready
+                )
             self._ai_manager.model_state_changed.connect(self._on_ai_model_state_changed)
 
             self.logger.info("Manager初始化完成")
@@ -3138,16 +3142,20 @@ class ImageClassifier(QMainWindow):
             self.ai_prediction_mode == "assist"
             and getattr(self, "_ai_assist_active", False)
         ):
+            is_full_auto = getattr(self, "_ai_auto_task", None) is not None
             if hasattr(self, "category_panel"):
                 self.category_panel.set_ai_status(
                     (
                         "AI 全自动 · 正在处理…"
-                        if getattr(self, "_ai_auto_task", None) is not None
+                        if is_full_auto
                         else "AI 辅助 · 等待图片稳定 200ms…"
                     ),
                     "working",
                 )
-            self._ai_prediction_timer.start(self.AI_PREDICTION_DEBOUNCE_MS)
+            # 全自动任务不等待人工翻页防抖（0ms 立即提交）
+            self._ai_prediction_timer.start(
+                0 if is_full_auto else self.AI_PREDICTION_DEBOUNCE_MS
+            )
         elif hasattr(self, "category_panel"):
             self.category_panel.set_ai_status(
                 (
@@ -3398,6 +3406,58 @@ class ImageClassifier(QMainWindow):
         if task is None or self._ai_auto_pause_requested:
             return
         paths = task["paths"]
+        manager = getattr(self, "_ai_manager", None)
+        use_batch = bool(
+            manager is not None
+            and hasattr(manager, "submit_batch_prediction")
+            and getattr(manager, "is_ready", False)
+        )
+
+        if use_batch:
+            batch_limit = int(getattr(manager, "recommended_batch_size", 16))
+            batch_paths = []
+            while task["position"] < len(paths) and len(batch_paths) < batch_limit:
+                path = paths[task["position"]]
+                task["position"] += 1
+                if not task["reprocess_existing"] and (
+                    path in self.classified_images or path in self.removed_images
+                ):
+                    task["skipped_existing"] += 1
+                    continue
+                batch_paths.append(path)
+
+            if not batch_paths:
+                self._finish_ai_auto_task()
+                return
+
+            prediction_categories = tuple(self.ordered_categories)
+            if self._ai_project_state.get("learn_removed_images", False):
+                prediction_categories += (AI_REMOVAL_LABEL,)
+            batch_id = manager.submit_batch_prediction(
+                batch_paths, prediction_categories
+            )
+            if batch_id < 0:
+                self._finish_ai_auto_task(cancelled=True)
+                return
+            task["active_batch_id"] = batch_id
+            task["active_path"] = batch_paths[-1]
+            self._ai_prediction_loading = True
+            done_so_far = task["processed"] + task["skipped_existing"]
+            if hasattr(self, "image_view_panel"):
+                self.image_view_panel.show_prediction_loading(
+                    f"全自动批量分类中 {done_so_far}/{task['total']}…"
+                )
+            if hasattr(self, "category_panel"):
+                self.category_panel.set_ai_status(
+                    f"AI 全自动批量处理中 {done_so_far}/{task['total']}…",
+                    "working",
+                )
+            if getattr(self, "statusBar", None) is not None:
+                self.statusBar.showMessage(
+                    f"🤖 全自动批量分类中 {done_so_far}/{task['total']}（按 Tab 可请求暂停）"
+                )
+            return
+
         while task["position"] < len(paths):
             path = paths[task["position"]]
             task["position"] += 1
@@ -3419,6 +3479,96 @@ class ImageClassifier(QMainWindow):
             self._nav_manager.show_current_image()
             return
         self._finish_ai_auto_task()
+
+    def _apply_ai_auto_batch_item(self, task: dict, result) -> None:
+        """在批量全自动模式下提交单条高置信结果（避免每张触发 UI 翻页和整表刷新）。"""
+        task["processed"] += 1
+        if not result.suggestions or result.uncertain:
+            task["uncertain_paths"].append(result.image_path)
+            return
+        top = result.suggestions[0]
+        if top.category == AI_REMOVAL_LABEL:
+            task["auto_removed"] += 1
+            self._apply_auto_file_copy(result.image_path, None, is_remove=True)
+        elif top.category in self.ordered_categories:
+            counts = task["auto_counts"]
+            counts[top.category] = counts.get(top.category, 0) + 1
+            self._apply_auto_file_copy(result.image_path, top.category, is_remove=False)
+        else:
+            task["uncertain_paths"].append(result.image_path)
+
+    def _apply_auto_file_copy(
+        self, image_path: str, category_name: Optional[str], *, is_remove: bool
+    ) -> None:
+        """复制模式下轻量执行全自动单张归类/移出，保持与人工操作一致的磁盘与状态不变量。"""
+        if not self.current_dir:
+            return
+        source_file = Path(image_path)
+        parent_dir = self.current_dir.parent
+        target_dir = parent_dir / ("remove" if is_remove else category_name)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target_file = target_dir / source_file.name
+
+        # 若此前有旧分类/移出副本，先清理避免双份残留
+        old_category = self.classified_images.get(image_path)
+        was_removed = image_path in self.removed_images
+
+        if is_remove:
+            self.removed_images.add(image_path)
+            self.classified_images.pop(image_path, None)
+            if isinstance(old_category, str):
+                old_file = parent_dir / old_category / source_file.name
+                if old_file.exists():
+                    try:
+                        old_file.unlink()
+                    except OSError:
+                        pass
+        else:
+            self.classified_images[image_path] = category_name
+            self.removed_images.discard(image_path)
+            if was_removed:
+                old_remove = parent_dir / "remove" / source_file.name
+                if old_remove.exists():
+                    try:
+                        old_remove.unlink()
+                    except OSError:
+                        pass
+            if isinstance(old_category, str) and old_category != category_name:
+                old_file = parent_dir / old_category / source_file.name
+                if old_file.exists():
+                    try:
+                        old_file.unlink()
+                    except OSError:
+                        pass
+
+        if source_file.exists() and not target_file.exists():
+            shutil.copy2(source_file, target_file)
+
+        if hasattr(self, "image_list_model") and self.image_list_model is not None:
+            self.image_list_model.update_status_by_path(
+                image_path,
+                is_classified=not is_remove,
+                is_removed=is_remove,
+                is_multi=False,
+            )
+
+    def _on_ai_batch_prediction_ready(self, batch_id: int, results: list) -> None:
+        """处理全自动批量推理结果：每批统一刷新一次统计与落盘。"""
+        task = self._ai_auto_task
+        if task is None or task.get("active_batch_id") != batch_id:
+            return
+        self._ai_prediction_loading = False
+        for result in results:
+            self._apply_ai_auto_batch_item(task, result)
+
+        self.init_category_counts()
+        self.schedule_ui_update("statistics", "category_counts", "category_buttons")
+        self.save_state()
+
+        if self._ai_auto_pause_requested:
+            self._show_ai_auto_pause_confirmation()
+            return
+        QTimer.singleShot(0, self._advance_ai_auto_task)
 
     def _handle_ai_auto_result(self, result) -> None:
         task = self._ai_auto_task
@@ -3496,7 +3646,14 @@ class ImageClassifier(QMainWindow):
         self._ai_auto_pause_requested = False
         if self._ai_prediction_loading:
             self._finish_ai_prediction_ui()
+        elif hasattr(self, "image_view_panel"):
+            self.image_view_panel.hide_prediction_loading()
         self._set_ai_auto_ui_locked(False)
+        if hasattr(self, "apply_image_filter") and hasattr(self, "image_list_model"):
+            try:
+                self.apply_image_filter(suppress_show=True)
+            except Exception:
+                pass
         self._update_ai_prediction_mode_button()
         if hasattr(self, "category_panel"):
             self.category_panel.set_ai_status(

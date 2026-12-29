@@ -39,6 +39,7 @@ class AIClassificationManager(QObject):
     status_changed = pyqtSignal(str, str)
     index_progress = pyqtSignal(int, int)
     prediction_ready = pyqtSignal(object)
+    batch_prediction_ready = pyqtSignal(int, object)
     model_state_changed = pyqtSignal(object)
 
     def __init__(
@@ -415,6 +416,81 @@ class AIClassificationManager(QObject):
                 self._schedule_feedback_if_ready()
             else:
                 self.status_changed.emit(f"AI 初始化失败：{error}", "error")
+
+    @property
+    def recommended_batch_size(self) -> int:
+        """根据当前运行设备返回全自动批量推理建议批大小。"""
+        with self._lock:
+            if self._classifier is not None and self._classifier.uses_gpu:
+                return 32
+        return 16
+
+    def submit_batch_prediction(
+        self,
+        image_paths: Sequence[str],
+        categories: Sequence[str],
+    ) -> int:
+        """提交一批文件路径进行后台并行解码与批量推理（供全自动分类使用）。"""
+        path_tuple = tuple(str(p) for p in image_paths)
+        if not path_tuple:
+            return -1
+        with self._lock:
+            if self._closed or self._disabled or self._classifier is None:
+                return -1
+            self._request_id += 1
+            batch_id = self._request_id
+            self._latest_request_id = batch_id
+            self._prediction_running = True
+            generation = self._generation
+        self._prediction_executor.submit(
+            self._batch_prediction_worker,
+            batch_id,
+            generation,
+            path_tuple,
+            tuple(categories),
+        )
+        return batch_id
+
+    def _batch_prediction_worker(
+        self,
+        batch_id: int,
+        generation: int,
+        image_paths: Tuple[str, ...],
+        categories: Tuple[str, ...],
+    ) -> None:
+        results = None
+        try:
+            with self._lock:
+                classifier = (
+                    self._classifier
+                    if generation == self._generation and not self._closed
+                    else None
+                )
+            if classifier is not None:
+                results = classifier.predict_batch_paths(
+                    request_id_start=batch_id * 1000,
+                    image_paths=image_paths,
+                    categories=categories,
+                )
+        except Exception as error:
+            self.logger.exception("AI 批量推理失败")
+            self.status_changed.emit(f"AI 推理失败：{error}", "error")
+        finally:
+            with self._lock:
+                is_valid = (
+                    generation == self._generation
+                    and not self._closed
+                    and batch_id == self._latest_request_id
+                )
+                queued = self._queued_prediction
+                self._queued_prediction = None
+                self._prediction_running = False
+            if results is not None and is_valid:
+                self.batch_prediction_ready.emit(batch_id, results)
+            if queued is not None:
+                self._schedule_prediction(queued)
+            else:
+                self._schedule_feedback_if_ready()
 
     def submit_prediction(
         self,

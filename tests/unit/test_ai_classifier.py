@@ -242,3 +242,65 @@ def test_merge_adds_opt_in_samples_without_dropping_existing(
         "车位外": 1,
         AI_REMOVAL_LABEL: 1,
     }
+
+
+def test_predict_batch_paths_matches_single_predict_and_handles_errors(
+    monkeypatch, tmp_path
+):
+    classifier = _make_classifier(monkeypatch, tmp_path)
+    for index in range(3):
+        _add_sample(classifier, f"a-{index}", "类别A", 0)
+        _add_sample(classifier, f"b-{index}", "类别B", 1)
+    classifier._rebuild_index()
+
+    def fake_read(path):
+        if "broken" in path:
+            raise ValueError("corrupted")
+        value = 0 if "query_a" in path else 1
+        return np.full((2, 2, 3), value, dtype=np.uint8)
+
+    monkeypatch.setattr(classifier_module, "read_rgb_image", fake_read)
+
+    batch_results = classifier.predict_batch_paths(
+        request_id_start=10,
+        image_paths=["query_a.jpg", "broken.jpg", "query_b.jpg"],
+        categories=("类别A", "类别B"),
+    )
+
+    assert len(batch_results) == 3
+    assert batch_results[0].suggestions[0].category == "类别A"
+    assert not batch_results[0].uncertain
+    assert batch_results[1].uncertain
+    assert batch_results[1].suggestions == ()
+    assert batch_results[2].suggestions[0].category == "类别B"
+    assert not batch_results[2].uncertain
+
+
+def test_incremental_learn_on_large_store_keeps_index_and_predictions_consistent(
+    monkeypatch, tmp_path
+):
+    classifier = _make_classifier(monkeypatch, tmp_path)
+    for index in range(110):
+        label = "类别A" if index % 2 == 0 else "类别B"
+        _add_sample(classifier, f"seed-{index}", label, index % 2)
+    classifier._rebuild_index()
+
+    # 追加新样本到超过 100 条的大样本库，验证增量行追加后预测正常
+    deep_new = np.zeros(classifier.embedding_dimensions, dtype=np.float32)
+    deep_new[2] = 1.0
+    color_new = np.full(classifier.color_dimensions, 2.0, dtype=np.float32)
+    classifier._remember_feature("fresh-c", deep_new, color_new)
+
+    assert classifier.learn("fresh-c", "类别C")
+    assert classifier.sample_count == 111
+    assert classifier.combined_features.shape[0] == 111
+
+    result = classifier.predict(
+        1,
+        "query-c",
+        np.full((2, 2, 3), 2, dtype=np.uint8),
+        ("类别A", "类别B", "类别C"),
+    )
+    assert result.suggestions[0].category == "类别C"
+    assert not result.uncertain
+

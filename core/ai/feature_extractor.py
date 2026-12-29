@@ -5,8 +5,9 @@ import json
 import logging
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Iterable, List, Optional, Tuple
+from typing import Iterable, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -99,6 +100,63 @@ def read_rgb_image(path: str) -> np.ndarray:
     if bgr is None or bgr.size == 0:
         raise ValueError(f"无法解码图片: {path}")
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+
+
+def read_rgb_image_fast(path: str, min_side: int = 224) -> np.ndarray:
+    """面向特征提取的快速 RGB 解码：对大 JPEG 使用 libjpeg 原生降采解码减少 4x 像素开销。"""
+    encoded = np.fromfile(path, dtype=np.uint8)
+    if encoded.size == 0:
+        raise ValueError(f"无法解码图片: {path}")
+
+    ext = os.path.splitext(str(path))[1].lower()
+    bgr = None
+    # 仅对较大 JPEG 启用 1/2 降采解码；小图或需要高分辨率输入时直接全尺寸解码
+    if ext in (".jpg", ".jpeg") and min_side <= 256 and encoded.size >= 80_000:
+        reduced = cv2.imdecode(encoded, cv2.IMREAD_REDUCED_COLOR_2)
+        if (
+            reduced is not None
+            and reduced.size > 0
+            and min(reduced.shape[0], reduced.shape[1]) >= min_side
+        ):
+            bgr = reduced
+
+    if bgr is None:
+        bgr = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+    if bgr is None or bgr.size == 0:
+        raise ValueError(f"无法解码图片: {path}")
+    return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+
+
+def decode_rgb_images_parallel(
+    paths: Sequence[str],
+    *,
+    min_side: int = 224,
+    max_workers: int = 4,
+    executor: Optional[ThreadPoolExecutor] = None,
+) -> List[Tuple[Optional[np.ndarray], Optional[Exception]]]:
+    """多线程并行读取并解码一批图片（OpenCV/NumPy I/O 与解码释放 GIL）。"""
+    if not paths:
+        return []
+    if len(paths) == 1:
+        try:
+            return [(read_rgb_image_fast(paths[0], min_side=min_side), None)]
+        except Exception as error:
+            return [(None, error)]
+
+    def _decode_one(path_str: str):
+        try:
+            return read_rgb_image_fast(path_str, min_side=min_side), None
+        except Exception as error:
+            return None, error
+
+    if executor is not None:
+        return list(executor.map(_decode_one, paths))
+
+    worker_count = max(1, min(max_workers, len(paths)))
+    with ThreadPoolExecutor(
+        max_workers=worker_count, thread_name_prefix="ai-decode"
+    ) as local_pool:
+        return list(local_pool.map(_decode_one, paths))
 
 
 def letterbox_rgb(
