@@ -14,12 +14,22 @@
 JPG, JPEG, PNG, BMP, GIF, TIFF, WebP
 </p>
 
-<h3 style="color: {{text_primary}}; margin-top: 20px;">核心操作</h3>
+<h3 style="color: {{text_primary}}; margin-top: 20px;">核心操作与快捷键</h3>
 <table border="1" cellpadding="8" cellspacing="0" style="border-collapse: collapse; width: 100%; margin: 10px 0; border: 1px solid {{border}};">
 <tr style="background-color: {{bg_secondary}};">
 <th style="width: 25%; padding: 8px; border: 1px solid {{border}}; text-align: left; color: {{text_primary}};">操作</th>
-<th style="width: 35%; padding: 8px; border: 1px solid {{border}}; text-align: left; color: {{text_primary}};">方法</th>
+<th style="width: 35%; padding: 8px; border: 1px solid {{border}}; text-align: left; color: {{text_primary}};">方法 / 快捷键</th>
 <th style="width: 40%; padding: 8px; border: 1px solid {{border}}; text-align: left; color: {{text_primary}};">说明</th>
+</tr>
+<tr>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">打开目录</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">Ctrl+O 或拖入文件夹</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">打开待分类的图片目录</td>
+</tr>
+<tr style="background-color: {{bg_hover}};">
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">添加类别</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">Ctrl+N（弹窗内 Ctrl+Enter / Ctrl+Shift+Enter）</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">快速新建类别，支持批量添加与连续添加</td>
 </tr>
 <tr>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">浏览图片</td>
@@ -33,35 +43,40 @@ JPG, JPEG, PNG, BMP, GIF, TIFF, WebP
 </tr>
 <tr>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">分类图片</td>
-<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">双击类别按钮 或 Enter键</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">双击类别按钮 或 Enter 键</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">将当前图片分类到选中类别</td>
 </tr>
 <tr style="background-color: {{bg_hover}};">
-<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">缩放图片</td>
-<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">鼠标滚轮 或 Ctrl +/-</td>
-<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">放大缩小查看图片细节</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">撤销上一步</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">Ctrl+Z</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">逐级撤销最近分类或移出操作（最多 50 步），并跳回原图</td>
 </tr>
 <tr>
-<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">移动图片</td>
-<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">鼠标左键拖拽</td>
-<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">移动图片查看不同区域</td>
-</tr>
-<tr style="background-color: {{bg_hover}};">
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">移出图片</td>
 <td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">Delete 键</td>
-<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">将图片移到移出目录</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">将图片移到 remove 目录</td>
+</tr>
+<tr style="background-color: {{bg_hover}};">
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">缩放与移动</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">鼠标滚轮 / Ctrl +/- / 左键拖拽</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">放大缩小或拖动查看图片细节</td>
+</tr>
+<tr>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">搜索 / 设置 / 帮助</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">Ctrl+K / Ctrl+, / F1</td>
+<td style="padding: 8px; border: 1px solid {{border}}; color: {{text_primary}};">快速定位搜索框、打开设置或查看帮助</td>
 </tr>
 </table>
 
 <h3 style="color: {{text_primary}}; margin-top: 20px;">高效使用技巧</h3>
 <ul style="line-height: 1.8; color: {{text_primary}};">
-<li><b>使用快捷键</b>：按数字键 1-9 快速分类到对应类别</li>
-<li><b>文件模式切换</b>：点击工具栏的"⧉/✂"按钮切换复制/移动模式</li>
-<li><b>多分类模式</b>：点击工具栏的"→/⇶"按钮切换单/多分类</li>
-<li><b>撤销分类</b>：单分类模式下，再次点击已分类的类别可撤销分类</li>
-<li><b>撤销删除</b>：已删除的图片再次按 Delete 键可从移出目录恢复</li>
-<li><b>回车确认</b>：选中类别后按 Enter 键快速分类</li>
-<li><b>自动同步</b>：程序会自动检测外部文件变化</li>
+<li><b>使用快捷键</b>：按数字键 1-9 和字母键 a-z 快速分类到对应类别</li>
+<li><b>文件模式切换</b>：点击工具栏的“⧉ 复制 / ✂ 移动”按钮切换复制/移动模式</li>
+<li><b>多分类模式</b>：点击工具栏的“→ 单类 / ⇶ 多类”按钮切换单/多分类</li>
+<li><b>快速撤销</b>：按 <b>Ctrl+Z</b> 可连续撤销最近 50 步分类或移出操作并自动跳回对应图片</li>
+<li><b>全键盘建类</b>：按 <b>Ctrl+N</b> 打开批量添加类别弹窗，输入后按 <b>Ctrl+Enter</b> 添加并关闭，或按 <b>Ctrl+Shift+Enter</b> 添加并继续录入</li>
+<li><b>拖拽打开目录</b>：直接把包含图片的文件夹拖进窗口即可打开</li>
+<li><b>自动同步</b>：程序会自动检测外部文件变化，也可按 F5 手动刷新同步</li>
 <li><b>状态保存</b>：工作状态会自动保存，重启后恢复</li>
 <li><b>主题切换</b>：在设置中可切换亮色/暗色主题，或设置跟随系统</li>
 <li><b>缩放配置</b>：可在设置中自定义图片缩放范围和全局缩放行为</li>

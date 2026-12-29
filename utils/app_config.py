@@ -7,8 +7,10 @@
 
 import json
 import logging
+import os
 import threading
-from typing import Dict, Any
+from pathlib import Path
+from typing import Dict, Any, List
 from .paths import get_config_dir
 from _version_ import __version__
 
@@ -73,6 +75,7 @@ class AppConfig:
             # 工作目录相关配置
             "last_opened_directory": "",  # 最后打开的图片目录
             "last_opened_drive_is_network": False,  # 最后打开目录的盘符是否为网络路径
+            "recent_directories": [],  # 最近打开的目录列表（最多 5 条，最新在前）
             # 日志和提示相关配置
             "log_level": "INFO",  # 日志级别：DEBUG, INFO, WARNING, ERROR, CRITICAL
             "toast_level": "INFO",  # Toast提示级别：DEBUG, INFO, WARNING, ERROR
@@ -106,6 +109,10 @@ class AppConfig:
                     for key, value in default_config.items():
                         if key not in config:
                             config[key] = value
+
+                    # 兼容旧配置：若尚无 recent_directories，用 last_opened_directory 初始化
+                    if not config.get("recent_directories") and config.get("last_opened_directory"):
+                        config["recent_directories"] = [str(config["last_opened_directory"])]
 
                     # 旧版本允许关闭自动检查或修改更新源；这些入口已经移除。
                     legacy_update_keys = {
@@ -308,6 +315,12 @@ class AppConfig:
 
     # ==================== 工作目录配置 ====================
 
+    MAX_RECENT_DIRECTORIES = 5
+
+    @staticmethod
+    def _norm_dir_key(path_str: str) -> str:
+        return os.path.normcase(os.path.normpath(str(path_str).strip()))
+
     @property
     def last_opened_directory(self) -> str:
         """获取最后打开的目录"""
@@ -318,7 +331,96 @@ class AppConfig:
         """设置最后打开的目录"""
         self._config["last_opened_directory"] = value
         self._save_config()
-        self.logger.warning(f"最后打开的目录已设置为: {value}")
+        self.logger.debug(f"最后打开的目录已设置为: {value}")
+
+    @property
+    def recent_directories(self) -> List[str]:
+        """获取最近打开的目录列表（最多 5 条，最新在前）"""
+        raw = self._config.get("recent_directories")
+        if not isinstance(raw, list):
+            last_dir = self.last_opened_directory
+            return [last_dir] if last_dir else []
+        cleaned: List[str] = []
+        seen = set()
+        for item in raw:
+            if not isinstance(item, str) or not item.strip():
+                continue
+            key = self._norm_dir_key(item)
+            if key not in seen:
+                seen.add(key)
+                cleaned.append(item.strip())
+            if len(cleaned) >= self.MAX_RECENT_DIRECTORIES:
+                break
+        return cleaned
+
+    def add_recent_directory(self, directory: str) -> List[str]:
+        """将目录置顶加入最近打开列表（去重并保留最多 5 条）。"""
+        target = str(directory or "").strip()
+        if not target:
+            return self.recent_directories
+        target_key = self._norm_dir_key(target)
+        updated = [target]
+        for item in self.recent_directories:
+            if self._norm_dir_key(item) != target_key:
+                updated.append(item)
+            if len(updated) >= self.MAX_RECENT_DIRECTORIES:
+                break
+        self._config["recent_directories"] = updated
+        self._config["last_opened_directory"] = updated[0]
+        self._save_config()
+        return updated
+
+    def remove_recent_directory(self, directory: str) -> List[str]:
+        """从最近打开列表中移除指定目录，并同步更新 last_opened_directory。"""
+        target = str(directory or "").strip()
+        if not target:
+            return self.recent_directories
+        target_key = self._norm_dir_key(target)
+        updated = [
+            item for item in self.recent_directories
+            if self._norm_dir_key(item) != target_key
+        ]
+        self._config["recent_directories"] = updated
+        if (
+            self._config.get("last_opened_directory")
+            and self._norm_dir_key(self._config["last_opened_directory"]) == target_key
+        ):
+            self._config["last_opened_directory"] = updated[0] if updated else ""
+        self._save_config()
+        return updated
+
+    def clear_recent_directories(self) -> None:
+        """清空最近打开目录历史与最后打开目录记录。"""
+        self._config["recent_directories"] = []
+        self._config["last_opened_directory"] = ""
+        self._save_config()
+
+    def prune_missing_local_directories(self) -> List[str]:
+        """自动清理已不存在的本地目录（网络 UNC 路径不做阻塞探测，保留待点击校验）。"""
+        current = self.recent_directories
+        kept: List[str] = []
+        changed = False
+        for item in current:
+            is_unc = item.startswith("\\\\") or "://" in item
+            if is_unc:
+                kept.append(item)
+                continue
+            try:
+                if Path(item).is_dir():
+                    kept.append(item)
+                else:
+                    changed = True
+            except OSError:
+                changed = True
+        if changed:
+            self._config["recent_directories"] = kept
+            last_dir = self._config.get("last_opened_directory", "")
+            if last_dir:
+                last_key = self._norm_dir_key(last_dir)
+                if not any(self._norm_dir_key(p) == last_key for p in kept):
+                    self._config["last_opened_directory"] = kept[0] if kept else ""
+            self._save_config()
+        return kept
 
     @property
     def last_opened_drive_is_network(self) -> bool:
@@ -338,7 +440,6 @@ class AppConfig:
         Returns:
             str: 盘符（如 "D:"），如果无法提取则返回空字符串
         """
-        from pathlib import Path
         last_dir = self.last_opened_directory
         if last_dir:
             return Path(last_dir).drive
@@ -346,19 +447,17 @@ class AppConfig:
 
     def update_last_opened_drive_info(self, directory: str, is_network: bool):
         """
-        更新最后打开的目录及其网络状态信息
+        更新最后打开的目录及其网络状态信息，并写入最近打开列表。
 
         Args:
             directory: 目录路径
             is_network: 是否为网络路径
         """
-        from pathlib import Path
         path = Path(directory)
         drive = path.drive  # 例如 "D:"
 
-        self._config["last_opened_directory"] = directory
         self._config["last_opened_drive_is_network"] = is_network
-        self._save_config()
+        self.add_recent_directory(directory)
 
         path_type = "网络" if is_network else "本地"
         self.logger.info(f"已更新最后打开的目录: {directory} (盘符: {drive}, 类型: {path_type})")

@@ -4,7 +4,7 @@ import logging
 from pathlib import Path
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QColor
+from PyQt6.QtGui import QColor, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -42,7 +42,7 @@ class AddCategoriesDialog(QDialog):
             # 应用主题样式
             c = default_theme.colors
             self.setWindowTitle('批量添加类别')
-            self.setMinimumWidth(480)
+            self.setMinimumWidth(540)
             layout = QVBoxLayout(self)
             configure_dialog(self, layout)
 
@@ -105,25 +105,42 @@ class AddCategoriesDialog(QDialog):
             btn_layout = QHBoxLayout()
             btn_layout.addStretch()  # 左侧弹性空间，让按钮靠右
 
-            add_btn = QPushButton('添加')
-            add_btn.clicked.connect(self.add_categories)
-            style_button(add_btn, "primary", min_width=100)
+            self.add_btn = QPushButton('添加 (Ctrl+Enter)')
+            self.add_btn.setToolTip('添加类别并关闭对话框')
+            self.add_btn.clicked.connect(self.add_categories)
+            style_button(self.add_btn, "primary", min_width=148)
 
-            continue_btn = QPushButton('添加并继续')
-            continue_btn.clicked.connect(self.add_and_continue)
-            style_button(continue_btn, "success", min_width=120)
+            self.continue_btn = QPushButton('添加并继续 (Ctrl+Shift+Enter)')
+            self.continue_btn.setToolTip('添加类别并清空输入框继续录入')
+            self.continue_btn.clicked.connect(self.add_and_continue)
+            style_button(self.continue_btn, "success", min_width=216)
 
-            cancel_btn = QPushButton('取消')
-            cancel_btn.clicked.connect(self.reject)
-            style_button(cancel_btn, "secondary", min_width=100)
+            self.cancel_btn = QPushButton('取消 (Esc)')
+            self.cancel_btn.setToolTip('取消并关闭对话框')
+            self.cancel_btn.clicked.connect(self.reject)
+            style_button(self.cancel_btn, "secondary", min_width=96)
 
-            btn_layout.addWidget(cancel_btn)
-            btn_layout.addWidget(add_btn)
-            btn_layout.addWidget(continue_btn)
+            btn_layout.addWidget(self.cancel_btn)
+            btn_layout.addWidget(self.add_btn)
+            btn_layout.addWidget(self.continue_btn)
             layout.addLayout(btn_layout)
+
+            # 弹窗快捷键：多行文本框内回车用于换行，组合键触发提交与连续录入
+            self._shortcuts = []
+            for seq, handler in (
+                ("Ctrl+Return", self.add_categories),
+                ("Ctrl+Enter", self.add_categories),
+                ("Ctrl+Shift+Return", self.add_and_continue),
+                ("Ctrl+Shift+Enter", self.add_and_continue),
+            ):
+                sc = QShortcut(QKeySequence(seq), self)
+                sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+                sc.activated.connect(handler)
+                self._shortcuts.append(sc)
 
             # 连接文本变化信号
             self.edit.textChanged.connect(self.update_preview)
+            self.edit.setFocus()
 
         except Exception as e:
             self.logger.error(f"初始化添加类别对话框UI失败: {e}")
