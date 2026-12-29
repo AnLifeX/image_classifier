@@ -59,7 +59,8 @@ class ImageViewPanel(QWidget):
         self.recent_dirs_container = None
         self.recent_dirs_layout = None
         self._recent_dir_entries: List[str] = []
-        self._recent_row_buttons: List[tuple] = []  # (QPushButton, raw_path)
+        self._recent_row_buttons: List[tuple] = []  # (QPushButton, raw_path, is_missing)
+        self._missing_recent_paths: set[str] = set()
         self._last_directory_path: Optional[str] = None
 
         self._init_ui()
@@ -160,14 +161,39 @@ class ImageViewPanel(QWidget):
         if self._last_directory_path:
             self.reopen_last_directory_requested.emit(self._last_directory_path)
 
+    @staticmethod
+    def _is_recent_path_missing(raw_path: str, known_missing: set[str]) -> bool:
+        """检测最近目录是否失效（本地路径实时检查，网络路径按已知失败标记）。"""
+        norm_key = str(raw_path).strip().lower()
+        if norm_key in known_missing:
+            return True
+        is_unc = raw_path.startswith("\\\\") or "://" in raw_path
+        if is_unc:
+            return False
+        try:
+            return not Path(raw_path).is_dir()
+        except OSError:
+            return True
+
+    def mark_recent_directory_missing(self, dir_path: str) -> None:
+        """将访问失败的最近目录标记为已失效（保留原路径供重试或手动 × 移除）。"""
+        norm_key = str(dir_path or "").strip().lower()
+        if not norm_key:
+            return
+        self._missing_recent_paths.add(norm_key)
+        self._rebuild_recent_dir_rows()
+        if self.empty_state_card and self.empty_state_card.isVisible():
+            self._position_empty_state_card()
+
     def _rebuild_recent_dir_rows(self) -> None:
-        """重建空状态卡片内的最近打开目录列表（最多 5 条）。"""
+        """重建空状态卡片内的最近打开目录列表（最多 5 条，失效路径保留并标注“已失效”）。"""
         if self.recent_dirs_layout is None:
             return
         while self.recent_dirs_layout.count():
             item = self.recent_dirs_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                widget.setParent(None)
                 widget.deleteLater()
         self._recent_row_buttons.clear()
 
@@ -179,6 +205,8 @@ class ImageViewPanel(QWidget):
 
         c = default_theme.colors
         for raw_path in self._recent_dir_entries[:5]:
+            is_missing = self._is_recent_path_missing(raw_path, self._missing_recent_paths)
+
             row_widget = QWidget()
             row_layout = QHBoxLayout(row_widget)
             row_layout.setContentsMargins(0, 0, 0, 0)
@@ -186,20 +214,33 @@ class ImageViewPanel(QWidget):
 
             p = Path(raw_path)
             folder_name = p.name or raw_path
-            parent_str = str(p.parent) if p.parent != p else ""
 
             open_btn = QPushButton(folder_name)
             open_btn.setObjectName("preview_recent_item_button")
+            open_btn.setProperty("missing", is_missing)
             open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            open_btn.setToolTip(raw_path)
+            open_btn.setToolTip(
+                f"{raw_path}\n目录不存在或无法访问（可重连后重试，或点击右侧 × 移除）"
+                if is_missing
+                else raw_path
+            )
             open_btn.setFixedHeight(34)
             open_btn.setIconSize(QSize(18, 14))
-            open_btn.setIcon(create_vector_icon("folder", c.TEXT_SECONDARY, 14, right_gap=4))
+            icon_color = c.TEXT_DISABLED if is_missing else c.TEXT_SECONDARY
+            open_btn.setIcon(create_vector_icon("folder", icon_color, 14, right_gap=4))
             open_btn.clicked.connect(
                 lambda _checked=False, target=raw_path: self.reopen_last_directory_requested.emit(target)
             )
             row_layout.addWidget(open_btn, 1)
-            self._recent_row_buttons.append((open_btn, raw_path))
+            self._recent_row_buttons.append((open_btn, raw_path, is_missing))
+
+            if is_missing:
+                badge = QLabel("已失效")
+                badge.setObjectName("preview_recent_missing_badge")
+                badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                badge.setFixedHeight(22)
+                badge.setToolTip("当前路径不存在或无法访问")
+                row_layout.addWidget(badge, 0)
 
             remove_btn = QPushButton("×")
             remove_btn.setObjectName("preview_recent_remove_button")
@@ -226,9 +267,10 @@ class ImageViewPanel(QWidget):
         effective_card_w = card_width or (
             self.empty_state_card.width() if self.empty_state_card else 520
         )
-        # 扣除卡片左右内边距(64)、删除按钮与间距(32)、按钮内边距与图标(46)
-        avail_px = max(160, effective_card_w - 148)
-        for btn, raw_path in self._recent_row_buttons:
+        for btn, raw_path, is_missing in self._recent_row_buttons:
+            # 扣除卡片左右内边距(64)、删除按钮与间距(32)、按钮内边距与图标(46)以及失效标签宽度(58)
+            extra_badge = 58 if is_missing else 0
+            avail_px = max(140, effective_card_w - 148 - extra_badge)
             p = Path(raw_path)
             folder_name = p.name or raw_path
             parent_str = str(p.parent) if p.parent != p else ""
@@ -277,6 +319,22 @@ class ImageViewPanel(QWidget):
                     background-color: {c.BACKGROUND_HOVER};
                     border-color: {c.PRIMARY};
                 }}
+                QPushButton#preview_recent_item_button[missing="true"] {{
+                    color: {c.TEXT_DISABLED};
+                    border: 1px dashed {c.BORDER_MEDIUM};
+                }}
+                QPushButton#preview_recent_item_button[missing="true"]:hover {{
+                    border-color: {c.ERROR};
+                }}
+                QLabel#preview_recent_missing_badge {{
+                    color: {c.ERROR};
+                    background-color: {c.ERROR_LIGHT};
+                    border: 1px solid {c.ERROR};
+                    border-radius: 4px;
+                    padding: 0 6px;
+                    font-size: 11px;
+                    font-weight: 500;
+                }}
                 QPushButton#preview_recent_remove_button {{
                     background: transparent;
                     color: {c.TEXT_SECONDARY};
@@ -289,8 +347,9 @@ class ImageViewPanel(QWidget):
                     color: {c.ERROR};
                 }}
             """)
-        for btn, _raw_path in self._recent_row_buttons:
-            btn.setIcon(create_vector_icon("folder", c.TEXT_SECONDARY, 14, right_gap=4))
+        for btn, _raw_path, is_missing in self._recent_row_buttons:
+            icon_color = c.TEXT_DISABLED if is_missing else c.TEXT_SECONDARY
+            btn.setIcon(create_vector_icon("folder", icon_color, 14, right_gap=4))
 
     def set_empty_state(
         self,
@@ -298,7 +357,7 @@ class ImageViewPanel(QWidget):
         last_dir: Optional[str] = None,
         recent_dirs: Optional[List[str]] = None,
     ) -> None:
-        """显示或隐藏预览区空状态引导卡，支持展示最多 5 条最近打开目录。"""
+        """显示或隐藏预览区空状态引导卡，支持展示最多 5 条最近打开目录（含失效目录标注）。"""
         if self.empty_state_card is None:
             return
         if recent_dirs is not None or last_dir is not None:
@@ -306,10 +365,7 @@ class ImageViewPanel(QWidget):
             if recent_dirs is not None:
                 source_list = [str(p) for p in recent_dirs if p]
             elif last_dir:
-                candidate = Path(last_dir)
-                is_unc = last_dir.startswith("\\\\") or "://" in last_dir
-                if is_unc or (candidate.exists() and candidate.is_dir()):
-                    source_list = [str(candidate)]
+                source_list = [str(last_dir)]
             self._recent_dir_entries = source_list[:5]
             self._last_directory_path = self._recent_dir_entries[0] if self._recent_dir_entries else None
             self._rebuild_recent_dir_rows()
