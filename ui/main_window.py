@@ -5473,12 +5473,26 @@ class ImageClassifier(QMainWindow):
                 if hasattr(self.image_label, 'info_button'):
                     self.image_label.info_button.setStyleSheet(WidgetStyles.get_info_button_style())
 
-            # 更新所有QLabel的颜色
+            # 更新未单独托管样式的通用 QLabel 颜色（跳过黑底图片信息浮层与纯图标标签，并允许往返切主题持续刷新）
             if hasattr(self, 'findChildren'):
+                info_panel_widget = (
+                    getattr(self.image_label, 'info_panel', None)
+                    if hasattr(self, 'image_label')
+                    else None
+                )
                 for label in self.findChildren(QLabel):
+                    if info_panel_widget is not None and (
+                        label is info_panel_widget or info_panel_widget.isAncestorOf(label)
+                    ):
+                        continue
+                    if not label.text() and not label.pixmap().isNull():
+                        continue
                     current_style = label.styleSheet()
-                    # 只更新没有特殊样式的标签
-                    if "background-color: #FFF8E1" not in current_style and "color:" not in current_style:
+                    if label.property("uiAutoThemeColor") or (
+                        "background-color: #FFF8E1" not in current_style
+                        and "color:" not in current_style
+                    ):
+                        label.setProperty("uiAutoThemeColor", True)
                         label.setStyleSheet(f"QLabel {{ color: {c.TEXT_PRIMARY}; }}")
 
             # 更新状态栏样式

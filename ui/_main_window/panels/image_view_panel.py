@@ -156,6 +156,8 @@ class ImageViewPanel(QWidget):
 
         self.empty_state_card.show()
         self._position_empty_state_card()
+        if self.image_label and hasattr(self.image_label, "info_button") and self.image_label.info_button:
+            self.image_label.info_button.hide()
 
     def _on_reopen_last_clicked(self) -> None:
         if self._last_directory_path:
@@ -370,12 +372,20 @@ class ImageViewPanel(QWidget):
             self._last_directory_path = self._recent_dir_entries[0] if self._recent_dir_entries else None
             self._rebuild_recent_dir_rows()
         if visible:
+            if self.image_label:
+                if hasattr(self.image_label, "info_button") and self.image_label.info_button:
+                    self.image_label.info_button.hide()
+                if hasattr(self.image_label, "info_panel") and self.image_label.info_panel:
+                    self.image_label.info_panel.hide()
             self.empty_state_card.show()
             self._position_empty_state_card()
             self.empty_state_card.raise_()
             QTimer.singleShot(0, self._position_empty_state_card)
         else:
             self.empty_state_card.hide()
+            if self.image_label and hasattr(self.image_label, "info_button") and self.image_label.info_button:
+                self.image_label.info_button.show()
+                self.image_label.info_button.raise_()
 
     @staticmethod
     def _extract_dropped_directory(mime_data) -> Optional[str]:

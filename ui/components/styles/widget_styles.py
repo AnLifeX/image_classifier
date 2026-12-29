@@ -134,51 +134,67 @@ class WidgetStyles:
 
     @staticmethod
     def get_info_panel_style() -> str:
-        """信息面板样式"""
+        """信息面板样式（限定外框选择器，避免子 QFrame/QLabel 继承多余边框与内边距）"""
         return f"""
-            QFrame {{
-                background-color: {default_theme.get_rgba_color(default_theme.colors.BLACK, 0.8)};
+            QFrame#image_info_panel {{
+                background-color: {default_theme.get_rgba_color(default_theme.colors.BLACK, 0.84)};
                 border-radius: {default_theme.sizes.RADIUS_MEDIUM};
-                border: {default_theme.sizes.BORDER_THIN} solid {default_theme.get_rgba_color(default_theme.colors.WHITE, 0.2)};
+                border: {default_theme.sizes.BORDER_THIN} solid {default_theme.get_rgba_color(default_theme.colors.WHITE, 0.18)};
             }}
-            QLabel {{
+            QFrame#image_info_panel QFrame {{
+                background: transparent;
+                border: none;
+            }}
+            QFrame#image_info_panel QFrame#info_title_row {{
+                border-bottom: {default_theme.sizes.BORDER_THIN} solid {default_theme.get_rgba_color(default_theme.colors.WHITE, 0.22)};
+                margin-bottom: 4px;
+            }}
+            QFrame#image_info_panel QLabel {{
                 color: {default_theme.colors.TEXT_ON_DARK};
                 background: transparent;
+                border: none;
                 font-size: {default_theme.sizes.FONT_SM};
-                padding: 2px {default_theme.sizes.SPACING_SM};
+                padding: 2px 4px;
             }}
-            QLabel[objectName="info_title"] {{
+            QFrame#image_info_panel QLabel#info_title_icon {{
+                padding: 0px;
+                margin: 0px;
+                border: none;
+                background: transparent;
+            }}
+            QFrame#image_info_panel QLabel#info_title {{
                 font-size: {default_theme.sizes.FONT_LG};
                 font-weight: {default_theme.fonts.WEIGHT_BOLD};
                 color: {default_theme.colors.SUCCESS};
-                border-bottom: {default_theme.sizes.BORDER_THIN} solid {default_theme.get_rgba_color(default_theme.colors.WHITE, 0.3)};
-                margin-bottom: 5px;
+                padding: 0px;
+                border: none;
             }}
-            QLabel[objectName="info_section_title"] {{
+            QFrame#image_info_panel QLabel#info_section_title {{
                 color: {default_theme.colors.SUCCESS};
                 font-weight: {default_theme.fonts.WEIGHT_BOLD};
+                padding: 2px 0px;
             }}
-            QPushButton {{
-                background-color: {default_theme.get_rgba_color(default_theme.colors.SUCCESS, 0.8)};
+            QFrame#image_info_panel QPushButton {{
+                background-color: {default_theme.get_rgba_color(default_theme.colors.SUCCESS, 0.85)};
                 color: {default_theme.colors.TEXT_ON_DARK};
                 border: none;
                 border-radius: {default_theme.sizes.RADIUS_SMALL};
-                padding: {default_theme.sizes.SPACING_XS} {default_theme.sizes.SPACING_SM};
-                font-size: {default_theme.sizes.FONT_XS};
-                margin: 2px;
+                padding: 5px 10px;
+                font-size: {default_theme.sizes.FONT_SM};
+                margin: 2px 0px;
             }}
-            QPushButton:hover {{
-                background-color: {default_theme.get_rgba_color(default_theme.colors.SUCCESS, 0.9)};
+            QFrame#image_info_panel QPushButton:hover {{
+                background-color: {default_theme.get_rgba_color(default_theme.colors.SUCCESS, 0.96)};
             }}
-            QTextEdit {{
+            QFrame#image_info_panel QTextEdit {{
                 background-color: {default_theme.get_rgba_color(default_theme.colors.WHITE, 0.08)};
                 border: 1px solid {default_theme.get_rgba_color(default_theme.colors.WHITE, 0.2)};
                 border-radius: {default_theme.sizes.RADIUS_SMALL};
-                padding: 4px;
+                padding: 4px 6px;
                 font-size: {default_theme.sizes.FONT_XS};
                 color: {default_theme.colors.TEXT_ON_DARK};
             }}
-            QTextEdit:focus {{
+            QFrame#image_info_panel QTextEdit:focus {{
                 border-color: {default_theme.get_rgba_color(default_theme.colors.SUCCESS, 0.7)};
             }}
         """

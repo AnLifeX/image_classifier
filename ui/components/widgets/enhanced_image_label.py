@@ -538,30 +538,33 @@ class EnhancedImageLabel(QLabel):
 
             # 创建半透明面板
             self.info_panel = QFrame(self)
+            self.info_panel.setObjectName("image_info_panel")
             self.info_panel.setFixedWidth(450)
             self.info_panel.setStyleSheet(WidgetStyles.get_info_panel_style())
 
             layout = QVBoxLayout(self.info_panel)
-            layout.setContentsMargins(10, 10, 10, 10)
-            layout.setSpacing(2)
+            layout.setContentsMargins(12, 10, 12, 10)
+            layout.setSpacing(3)
 
             # 标题（单色矢量图标 + 文本）
             title_row_widget = QFrame()
-            title_row_widget.setStyleSheet("QFrame { background: transparent; border: none; }")
+            title_row_widget.setObjectName("info_title_row")
             title_row = QHBoxLayout(title_row_widget)
-            title_row.setContentsMargins(6, 2, 34, 4)
+            title_row.setContentsMargins(2, 2, 34, 6)
             title_row.setSpacing(6)
 
-            title_icon = QLabel()
-            title_icon.setFixedSize(15, 15)
-            title_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            title_icon.setStyleSheet("QLabel { background: transparent; border: none; padding: 0; }")
-            title_icon.setPixmap(create_vector_pixmap("image", default_theme.colors.SUCCESS, 15))
-            title_row.addWidget(title_icon, 0)
+            self._info_title_icon = QLabel()
+            self._info_title_icon.setObjectName("info_title_icon")
+            self._info_title_icon.setFixedSize(16, 16)
+            self._info_title_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._info_title_icon.setPixmap(
+                create_vector_pixmap("image", default_theme.colors.SUCCESS, 15)
+            )
+            title_row.addWidget(self._info_title_icon, 0, Qt.AlignmentFlag.AlignVCenter)
 
             title_label = QLabel("图片信息")
             title_label.setObjectName("info_title")
-            title_row.addWidget(title_label, 1)
+            title_row.addWidget(title_label, 1, Qt.AlignmentFlag.AlignVCenter)
             layout.addWidget(title_row_widget)
 
             # 基本信息标签
@@ -832,6 +835,10 @@ class EnhancedImageLabel(QLabel):
 
             if hasattr(self, 'info_panel') and self.info_panel:
                 self.info_panel.setStyleSheet(WidgetStyles.get_info_panel_style())
+                if hasattr(self, '_info_title_icon') and self._info_title_icon:
+                    self._info_title_icon.setPixmap(
+                        create_vector_pixmap("image", default_theme.colors.SUCCESS, 15)
+                    )
 
         except Exception as e:
             self.logger.error(f"应用主题到图像标签失败: {e}")
