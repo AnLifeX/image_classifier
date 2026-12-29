@@ -2008,10 +2008,10 @@ class ImageClassifier(QMainWindow):
             panel.set_empty_state(visible, last_dir=last_dir, recent_dirs=recent_dirs)
 
     def _refresh_empty_state_recent_dirs(self, visible: Optional[bool] = None) -> None:
-        """刷新空状态卡片内的最近打开目录列表（自动清理失效本地目录）。"""
+        """刷新空状态卡片内的最近打开目录列表（保留失效目录原路径供标记和手动移除）。"""
         recent_dirs: List[str] = []
         try:
-            recent_dirs = get_app_config().prune_missing_local_directories()
+            recent_dirs = get_app_config().recent_directories
         except Exception:
             recent_dirs = []
         should_show = (self.current_dir is None) if visible is None else visible
@@ -6779,13 +6779,17 @@ class ImageClassifier(QMainWindow):
         try:
             target = Path(dir_path)
             if not target.exists() or not target.is_dir():
-                try:
-                    get_app_config().remove_recent_directory(dir_path)
-                except Exception:
-                    pass
-                self._refresh_empty_state_recent_dirs()
-                toast_warning(self, f"目录不存在或无法访问，已从最近记录中移除：{target.name or dir_path}")
+                panel = getattr(self, 'image_view_panel', None)
+                if panel is not None and hasattr(panel, 'mark_recent_directory_missing'):
+                    panel.mark_recent_directory_missing(dir_path)
+                toast_warning(
+                    self,
+                    f"目录不存在或无法访问：{target.name or dir_path}（可点右侧 × 移除）",
+                )
                 return
+            panel = getattr(self, 'image_view_panel', None)
+            if panel is not None and hasattr(panel, '_missing_recent_paths'):
+                panel._missing_recent_paths.discard(str(dir_path).strip().lower())
 
             if getattr(self, '_ai_manager', None):
                 self._ai_manager.clear_project()

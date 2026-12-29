@@ -543,8 +543,9 @@ def test_image_view_panel_empty_state_and_folder_drop_extraction(qtbot, tmp_path
     panel.set_empty_state(True, recent_dirs=dirs)
     assert panel.recent_dirs_container.isVisible()
     assert len(panel._recent_row_buttons) == 5
-    first_btn, _ = panel._recent_row_buttons[0]
+    first_btn, _, first_missing = panel._recent_row_buttons[0]
     assert "dataset_batch_1" in first_btn.text()
+    assert first_missing is False
 
     last_dir = Path(dirs[0])
     # 点击最近目录项应发射打开信号
@@ -552,6 +553,25 @@ def test_image_view_panel_empty_state_and_folder_drop_extraction(qtbot, tmp_path
     panel.reopen_last_directory_requested.connect(opened.append)
     first_btn.click()
     assert opened == [str(last_dir)]
+
+    # 失效目录应保留原路径、标注“已失效”徽章，并允许点击右侧 × 手动移除
+    missing_dir = str(tmp_path / "removed_folder_xyz")
+    panel.set_empty_state(True, recent_dirs=[missing_dir, str(last_dir)])
+    missing_btn, missing_raw, is_missing = panel._recent_row_buttons[0]
+    assert missing_raw == missing_dir
+    assert is_missing is True
+    assert missing_btn.property("missing") is True
+    assert "removed_folder_xyz" in missing_btn.text()
+    badges = panel.recent_dirs_container.findChildren(QLabel, "preview_recent_missing_badge")
+    assert len(badges) == 1
+    assert badges[0].text() == "已失效"
+
+    removed = []
+    panel.remove_recent_directory_requested.connect(removed.append)
+    remove_btns = panel.recent_dirs_container.findChildren(QPushButton, "preview_recent_remove_button")
+    assert len(remove_btns) == 2
+    remove_btns[0].click()
+    assert removed == [missing_dir]
 
     # 拖放目录或目录内文件均能解析到目标文件夹
     mime_dir = QMimeData()
