@@ -1284,7 +1284,7 @@ class ImageClassifier(QMainWindow):
 
         # 添加到工具栏
         toolbar.addWidget(self.mode_button)
-        self.set_mode(self.is_copy_mode)
+        self._set_mode_direct(self.is_copy_mode)
 
     def create_ai_prediction_mode_button(self, toolbar):
         """创建辅助/全自动模型预测模式切换按钮。"""
