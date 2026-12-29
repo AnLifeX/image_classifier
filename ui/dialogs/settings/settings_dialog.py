@@ -365,23 +365,25 @@ class SettingsDialog(QDialog):
 
         log_header_layout.addStretch()
 
-        self.log_level_combo = QComboBox()
-        self.log_level_combo.setToolTip("控制写入日志文件的最低消息级别")
-        self.log_level_combo.addItem("DEBUG - 调试信息", "DEBUG")
-        self.log_level_combo.addItem("INFO - 一般信息", "INFO")
-        self.log_level_combo.addItem("WARNING - 警告信息", "WARNING")
-        self.log_level_combo.addItem("ERROR - 错误信息", "ERROR")
-        self.log_level_combo.addItem("CRITICAL - 严重错误", "CRITICAL")
-        self.log_level_combo.setMinimumHeight(36)
-        self.log_level_combo.setMinimumWidth(220)
-        # 禁用滚轮切换
-        self.log_level_combo.wheelEvent = lambda event: None
-        # 设置当前级别
-        current_log_level = self.app_config.log_level
+        self.log_level_combo = SegmentedControl(self)
+        self.log_level_combo.setObjectName("logLevelSegmentedControl")
+        self.log_level_combo.setMinimumWidth(288)
+        self.log_level_combo.setToolTip("控制写入日志文件的最低消息级别（重启生效）")
+        self.log_level_combo.addItem("调试", "DEBUG")
+        self.log_level_combo.addItem("常规", "INFO")
+        self.log_level_combo.addItem("警告", "WARNING")
+        self.log_level_combo.addItem("错误", "ERROR")
+
+        # 兼容旧配置：原 CRITICAL（全库无调用）映射到 ERROR
+        current_log_level = str(self.app_config.log_level or "INFO").upper()
+        if current_log_level == "CRITICAL":
+            current_log_level = "ERROR"
+        matched_log_idx = 1  # 默认 INFO（常规）
         for i in range(self.log_level_combo.count()):
             if self.log_level_combo.itemData(i) == current_log_level:
-                self.log_level_combo.setCurrentIndex(i)
+                matched_log_idx = i
                 break
+        self.log_level_combo.setCurrentIndex(matched_log_idx, animate=False)
         self.log_level_combo.currentIndexChanged.connect(self.on_log_level_changed)
         log_header_layout.addWidget(self.log_level_combo)
 
@@ -393,7 +395,7 @@ class SettingsDialog(QDialog):
         toast_layout = QVBoxLayout(toast_group)
         toast_layout.setSpacing(10)
 
-        # 标题和下拉框（横向布局）
+        # 标题和滑动分段控件（横向布局）
         toast_header = QWidget()
         toast_header_layout = QHBoxLayout(toast_header)
         toast_header_layout.setContentsMargins(0, 0, 0, 0)
@@ -403,22 +405,24 @@ class SettingsDialog(QDialog):
 
         toast_header_layout.addStretch()
 
-        self.toast_level_combo = QComboBox()
+        self.toast_level_combo = SegmentedControl(self)
+        self.toast_level_combo.setObjectName("toastLevelSegmentedControl")
+        self.toast_level_combo.setMinimumWidth(288)
         self.toast_level_combo.setToolTip("控制界面提示条显示的最低级别")
-        self.toast_level_combo.addItem("DEBUG - 所有提示", "DEBUG")
-        self.toast_level_combo.addItem("INFO - 一般及以上", "INFO")
-        self.toast_level_combo.addItem("WARNING - 警告及错误", "WARNING")
-        self.toast_level_combo.addItem("ERROR - 仅错误提示", "ERROR")
-        self.toast_level_combo.setMinimumHeight(36)
-        self.toast_level_combo.setMinimumWidth(220)
-        # 禁用滚轮切换
-        self.toast_level_combo.wheelEvent = lambda event: None
-        # 设置当前级别
-        current_toast_level = self.app_config.toast_level
+        self.toast_level_combo.addItem("全部", "INFO")
+        self.toast_level_combo.addItem("警告+错误", "WARNING")
+        self.toast_level_combo.addItem("仅错误", "ERROR")
+
+        # 兼容旧配置：原 DEBUG 与 INFO 展示效果完全一致，映射到 INFO（全部）
+        current_toast_level = str(self.app_config.toast_level or "INFO").upper()
+        if current_toast_level == "DEBUG":
+            current_toast_level = "INFO"
+        matched_toast_idx = 0  # 默认 INFO（全部）
         for i in range(self.toast_level_combo.count()):
             if self.toast_level_combo.itemData(i) == current_toast_level:
-                self.toast_level_combo.setCurrentIndex(i)
+                matched_toast_idx = i
                 break
+        self.toast_level_combo.setCurrentIndex(matched_toast_idx, animate=False)
         self.toast_level_combo.currentIndexChanged.connect(self.on_toast_level_changed)
         toast_header_layout.addWidget(self.toast_level_combo)
 
@@ -1511,9 +1515,10 @@ class SettingsDialog(QDialog):
             if self.tab_widget.count() >= 2:
                 self.tab_widget.setTabIcon(0, create_vector_icon("settings", c.TEXT_PRIMARY, 15))
                 self.tab_widget.setTabIcon(1, create_vector_icon("sliders", c.TEXT_PRIMARY, 15))
-        if hasattr(self, "theme_combo") and self.theme_combo is not None:
-            if hasattr(self.theme_combo, "refresh_theme"):
-                self.theme_combo.refresh_theme()
+        for attr in ("theme_combo", "log_level_combo", "toast_level_combo"):
+            ctrl = getattr(self, attr, None)
+            if ctrl is not None and hasattr(ctrl, "refresh_theme"):
+                ctrl.refresh_theme()
         for icon_label, icon_kind, icon_size in getattr(self, "_vector_icon_labels", []):
             icon_label.setPixmap(create_vector_pixmap(icon_kind, c.TEXT_SECONDARY, icon_size))
 

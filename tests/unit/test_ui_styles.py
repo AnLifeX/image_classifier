@@ -733,6 +733,10 @@ def test_settings_theme_uses_sliding_segmented_control(qtbot):
 
     assert isinstance(dialog.theme_combo, SegmentedControl)
     assert dialog.theme_combo.count() == 3
+    assert isinstance(dialog.log_level_combo, SegmentedControl)
+    assert dialog.log_level_combo.count() == 4
+    assert isinstance(dialog.toast_level_combo, SegmentedControl)
+    assert dialog.toast_level_combo.count() == 3
 
     received = []
     dialog.theme_combo.currentIndexChanged.connect(received.append)
