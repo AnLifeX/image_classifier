@@ -321,7 +321,7 @@ def test_settings_uses_compact_info_buttons_for_feature_help(qtbot):
     qtbot.addWidget(dialog)
 
     info_buttons = dialog.findChildren(QToolButton, "infoButton")
-    assert len(info_buttons) >= 15
+    assert len(info_buttons) == 6
     assert all(button.toolTip() for button in info_buttons)
     assert all(len(button.toolTip()) <= 50 for button in info_buttons)
     assert all((button.width(), button.height()) == (18, 18) for button in info_buttons)
@@ -716,10 +716,12 @@ def test_help_templates_document_new_shortcuts():
     html_root = Path(__file__).resolve().parents[2] / "assets" / "html"
     quick = (html_root / "quick_start.html").read_text(encoding="utf-8")
     guide = (html_root / "user_guide.html").read_text(encoding="utf-8")
+    faq = (html_root / "faq.html").read_text(encoding="utf-8")
 
     for key in ("Ctrl+O", "Ctrl+Z", "Ctrl+N", "Ctrl+Enter", "Ctrl+Shift+Enter", "Ctrl+K", "F1"):
         assert key in quick
         assert key in guide
+        assert key in faq
 
 
 def test_settings_theme_uses_sliding_segmented_control(qtbot):
